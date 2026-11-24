@@ -61,20 +61,53 @@ function extractTransportTasks(html: string): TransportTask[] {
   const markerIndex = paragraphs.findIndex((text) => /Transport\s+door\s+Koer\s*:/i.test(text));
   if (markerIndex < 0) return [];
 
-  const section = paragraphs[markerIndex].replace(/^.*?Transport\s+door\s+Koer\s*:\s*/i, '');
+  const section = paragraphs[markerIndex]
+    .replace(/^.*?Transport\s+door\s+Koer\s*:\s*/i, '')
+    .trim();
+  if (!section) return [];
+
   const tasks: TransportTask[] = [];
-  const taskPattern = /\b(\d{4})\b\s*(?:\[([^\]]*)\])?/g;
-  let match: RegExpExecArray | null;
-  while ((match = taskPattern.exec(section)) !== null) {
-    const bus = match[1];
-    const description = (match[2] || section.slice(match.index + match[0].length).split(/\s*(?:&&|&{1}|\b\d{4}\b)/)[0] || '').replace(/\s+/g, ' ').trim();
-    const lower = description.toLowerCase();
+  const addTask = (bus: string, description: string) => {
+    const cleanDescription = description
+      .replace(/^[:\s]+|[:\s]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const lower = cleanDescription.toLowerCase();
     const glazing = /glazing|ruiten|glas\b/.test(lower);
     const keuring = /keuring|keuringsrit|keuren/.test(lower);
-    const extra = /testrit|test\s*rit|proefrit/.test(lower) || (!glazing && !keuring);
-    tasks.push({ bus, description, glazing, keuring, extra });
+    const extra = !glazing && !keuring;
+
+    if (!tasks.some((task) => task.bus === bus)) {
+      tasks.push({ bus, description: cleanDescription, glazing, keuring, extra });
+    }
+  };
+
+  // Een enkele & scheidt opdrachten. Een + verbindt busnummers binnen één opdracht.
+  const clauses = section
+    .split(/\s*&+\s*/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+  for (const clause of clauses) {
+    const busMatches = Array.from(clause.matchAll(/\b\d{4}\b/g));
+    if (!busMatches.length) continue;
+
+    const firstBus = busMatches[0];
+    const firstBusIndex = firstBus.index ?? 0;
+    const prefix = clause.slice(0, firstBusIndex).replace(/[:\s-]+$/g, '').trim();
+    const lastBus = busMatches[busMatches.length - 1];
+    const suffixStart = (lastBus.index ?? 0) + lastBus[0].length;
+    const suffix = clause.slice(suffixStart).replace(/^[\s:,-]+/g, '').trim();
+
+    // Omschrijving vóór de busnummers, of achter één busnummer.
+    const description = prefix || (busMatches.length === 1 ? suffix : '');
+
+    for (const match of busMatches) {
+      addTask(match[0], description);
+    }
   }
-  return tasks.filter((task, index, list) => list.findIndex((item) => item.bus === task.bus) === index);
+
+  return tasks;
 }
 
 const Card: React.FC<{ title: string; subtitle: string; icon: React.ElementType; children: React.ReactNode; accent?: string }> =
