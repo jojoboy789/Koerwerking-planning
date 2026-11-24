@@ -54,26 +54,77 @@ function extractPutAssignments(html: string): PutAssignment[] {
   return assignments;
 }
 
-/** Alleen de expliciete rubriek Transport door Koer wordt verwerkt. */
+/** Alleen de expliciete rubriek Transport door Koer wordt verwerkt.
+ * Ondersteunt zowel "Keuring rijden 2548" als "5563 Glazing" en
+ * omschrijvingen vóór een keten met busnummers, zoals "Controle rolstoelplaten: 5913+...".
+ */
 function extractTransportTasks(html: string): TransportTask[] {
   const paragraphs = getParagraphTexts(html);
-  const markerIndex = paragraphs.findIndex((text) => /Transport\s+door\s+Koer\s*:/i.test(text));
+  const markerIndex = paragraphs.findIndex((text) => /Transport\\s+door\\s+Koer\\s*:/i.test(text));
   if (markerIndex < 0) return [];
 
-  const section = paragraphs[markerIndex].replace(/^.*?Transport\s+door\s+Koer\s*:\s*/i, '');
+  const section = paragraphs[markerIndex].replace(/^.*?Transport\\s+door\\s+Koer\\s*:\\s*/i, '').trim();
+  if (!section) return [];
+
   const tasks: TransportTask[] = [];
-  const taskPattern = /\b(\d{4})\b\s*(?:\[([^\]]*)\])?/g;
-  let match: RegExpExecArray | null;
-  while ((match = taskPattern.exec(section)) !== null) {
-    const bus = match[1];
-    const description = (match[2] || section.slice(match.index + match[0].length).split(/\s*(?:&&|&{1}|\b\d{4}\b)/)[0] || '').replace(/\s+/g, ' ').trim();
-    const lower = description.toLowerCase();
-    const glazing = /glazing|ruiten|glas\b/.test(lower);
+  const addTask = (bus: string, description: string) => {
+    const cleanDescription = description.replace(/^[:\\s&+,-]+|[:\\s&+,-]+$/g, '').replace(/\\s+/g, ' ').trim();
+    const lower = cleanDescription.toLowerCase();
+    const glazing = /glazing|ruiten|glas\\b/.test(lower);
     const keuring = /keuring|keuringsrit|keuren/.test(lower);
-    const extra = /testrit|test\s*rit|proefrit/.test(lower) || (!glazing && !keuring);
-    tasks.push({ bus, description, glazing, keuring, extra });
+    const extra = !glazing && !keuring;
+    if (!tasks.some((task) => task.bus === bus)) {
+      tasks.push({ bus, description: cleanDescription, glazing, keuring, extra });
+    }
+  };
+
+  // Case 1: "Keuring rijden 2548" or "Glazing 5563".
+  // Match a description label followed by one or more 4-digit bus numbers.
+  const leadingDescriptionPattern = /(?:^|[&;])\\s*(Keuring(?:\\s+rijden)?|Keuringsrit|Glazing|Ruiten|Glas)\\s*:?\\s*((?:\\d{4}(?:\\s*[+,&/]\\s*\\d{4})*) )/gi;
+  let leadingMatch: RegExpExecArray | null;
+  while ((leadingMatch = leadingDescriptionPattern.exec(section)) !== null) {
+    const category = leadingMatch[1].trim();
+    const buses = leadingMatch[2].match(/\\d{4}/g) || [];
+    for (const bus of buses) addTask(bus, category);
   }
-  return tasks.filter((task, index, list) => list.findIndex((item) => item.bus === task.bus) === index);
+
+  // Case 2: "5563 Glazing" and "Controle rolstoelplaten: 5913+5928+...".
+  // Split each logical task at &&, then parse all bus numbers in that task.
+  const clauses = section.split(/\\s*(?:&&|\\band\\b)\\s*/i).map((part) => part.trim()).filter(Boolean);
+  for (const clause of clauses) {
+    const busMatches = Array.from(clause.matchAll(/\\b\\d{4}\\b/g));
+    if (!busMatches.length) continue;
+
+    const hasLeadingTaskText = !/^\\d{4}/.test(clause);
+    if (hasLeadingTaskText) {
+      const description = clause
+        .replace(/\\b\\d{4}\\b/g, ' ')
+        .replace(/[+,&/]+/g, ' ')
+        .replace(/\\s+/g, ' ')
+        .replace(/[:\\s-]+$/g, '')
+        .trim();
+      for (const match of busMatches) addTask(match[0], description);
+      continue;
+    }
+
+    for (let index = 0; index < busMatches.length; index++) {
+      const match = busMatches[index];
+      const nextStart = busMatches[index + 1]?.index ?? clause.length;
+      const between = clause.slice(match.index! + match[0].length, nextStart);
+      const afterFinal = index === busMatches.length - 1
+        ? clause.slice(match.index! + match[0].length)
+        : '';
+      const description = (between + ' ' + afterFinal)
+        .replace(/[+,&/]+/g, ' ')
+        .replace(/\\s+/g, ' ')
+        .trim();
+      addTask(match[0], description);
+    }
+  }
+
+  // The leading-description parser handles "Keuring rijden 2548" but that clause
+  // also appears in the generic pass, so deduplication above ensures one item/bus.
+  return tasks;
 }
 
 const Card: React.FC<{ title: string; subtitle: string; icon: React.ElementType; children: React.ReactNode; accent?: string }> =
