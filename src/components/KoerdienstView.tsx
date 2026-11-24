@@ -63,38 +63,32 @@ function extractTransportTasks(html: string): TransportTask[] {
   const markerIndex = paragraphs.findIndex((text) => /Transport\s+door\s+Koer\s*:/i.test(text));
   if (markerIndex < 0) return [];
 
-  const section = paragraphs[markerIndex].replace(/^.*?Transport\s+door\s+Koer\s*:\s*/i, '').trim();
+  const section = paragraphs[markerIndex]
+    .replace(/^.*?Transport\s+door\s+Koer\s*:\s*/i, '')
+    .trim();
   if (!section) return [];
 
   const tasks: TransportTask[] = [];
   const addTask = (bus: string, description: string) => {
     const cleanDescription = description
-      .replace(/^[:\s&+,-]+|[:\s&+,-]+$/g, '')
+      .replace(/^[:\s]+|[:\s]+$/g, '')
       .replace(/\s+/g, ' ')
       .trim();
     const lower = cleanDescription.toLowerCase();
     const glazing = /glazing|ruiten|glas\b/.test(lower);
     const keuring = /keuring|keuringsrit|keuren/.test(lower);
     const extra = !glazing && !keuring;
+
+    // Een bus mag maar één keer voorkomen. Bewaar de eerste, meest specifieke match.
     if (!tasks.some((task) => task.bus === bus)) {
       tasks.push({ bus, description: cleanDescription, glazing, keuring, extra });
     }
   };
 
-  // Beschrijving vóór busnummer(s), bv. "Keuring rijden 2548".
-  const leadingDescriptionPattern =
-    /\b(Keuring(?:\s+rijden)?|Keuringsrit|Glazing|Ruiten|Glas)\s*:?\s*((?:\d{4})(?:\s*[+,&/]\s*\d{4})*)/gi;
-  let leadingMatch: RegExpExecArray | null;
-  while ((leadingMatch = leadingDescriptionPattern.exec(section)) !== null) {
-    const category = leadingMatch[1].trim();
-    const buses = leadingMatch[2].match(/\d{4}/g) || [];
-    for (const bus of buses) addTask(bus, category);
-  }
-
-  // Beschrijving na of rond busnummers, bv. "5563 Glazing" of
-  // "Controle rolstoelplaten: 5913+5928+5260+...".
+  // Een enkele & scheidt opdrachten. Een + verbindt busnummers binnen één opdracht.
+  // Voorbeeld: "Keuring rijden 2548 & 5563 Glazing & Controle rolstoelplaten: 5913+5928"
   const clauses = section
-    .split(/\s*(?:&&|;)\s*/i)
+    .split(/\s*&+\s*/)
     .map((part) => part.trim())
     .filter(Boolean);
 
@@ -102,26 +96,21 @@ function extractTransportTasks(html: string): TransportTask[] {
     const busMatches = Array.from(clause.matchAll(/\b\d{4}\b/g));
     if (!busMatches.length) continue;
 
-    const firstBusIndex = busMatches[0].index ?? 0;
-    const prefix = clause.slice(0, firstBusIndex).trim();
-    const suffix = clause.slice(firstBusIndex + busMatches[0][0].length).trim();
-    const prefixIsTaskDescription = prefix.length > 0;
-    const suffixIsTaskDescription = suffix.length > 0 && !/^[+,&/\s]*\d{4}/.test(suffix);
+    const firstBus = busMatches[0];
+    const firstBusIndex = firstBus.index ?? 0;
+    const prefix = clause.slice(0, firstBusIndex).replace(/[:\s-]+$/g, '').trim();
+    const lastBus = busMatches[busMatches.length - 1];
+    const suffixStart = (lastBus.index ?? 0) + lastBus[0].length;
+    const suffix = clause.slice(suffixStart).replace(/^[\s:,-]+/g, '').trim();
 
-    if (prefixIsTaskDescription) {
-      const description = prefix.replace(/[:\s-]+$/g, '').trim();
-      for (const match of busMatches) addTask(match[0], description);
-      continue;
+    // Omschrijving vóór de busnummers: "Keuring rijden 2548" of
+    // "Controle rolstoelplaten: 5913+5928+..."
+    // Omschrijving na één busnummer: "5563 Glazing".
+    const description = prefix || (busMatches.length === 1 ? suffix : '');
+
+    for (const match of busMatches) {
+      addTask(match[0], description);
     }
-
-    // Bij "5563 Glazing" hoort tekst achter het busnummer bij die bus.
-    if (suffixIsTaskDescription && busMatches.length === 1) {
-      addTask(busMatches[0][0], suffix.replace(/^[+,&/\s]+/, '').trim());
-      continue;
-    }
-
-    // Bij een kale reeks busnummers is er geen omschrijving: niet als EXTRA verzinnen.
-    for (const match of busMatches) addTask(match[0], '');
   }
 
   return tasks;
