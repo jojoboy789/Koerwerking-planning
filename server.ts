@@ -778,15 +778,26 @@ async function handleTelegramPlanningCommand(chatId: number, command: string, ar
       ...slide, html: await fetchOCPlanningSlideHtml(slide.id),
     })));
     // Kies alleen een dagplanning waarvan de datum in de titel voorkomt.
-    const dateTokens = [
-      `${String(day).padStart(2, '0')}-${String(month).padStart(2, '0')}-${year}`,
-      `${day}-${String(month).padStart(2, '0')}-${year}`,
-      `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
-      `${String(day).padStart(2, '0')}/${String(month).padStart(2, '0')}/${year}`,
+    const paddedDay = String(day).padStart(2, '0');
+    const paddedMonth = String(month).padStart(2, '0');
+    const dateTokensWithYear = [
+      `${paddedDay}-${paddedMonth}-${year}`,
+      `${day}-${paddedMonth}-${year}`,
+      `${year}-${paddedMonth}-${paddedDay}`,
+      `${paddedDay}/${paddedMonth}/${year}`,
+    ];
+    // De OC-kiosk gebruikt voor dagplanningtitels vaak alleen DD/MM (bv. 01/12).
+    // Accepteer daarom ook een datum zonder jaartal, maar uitsluitend in titel/ID.
+    const dateTokensWithoutYear = [
+      `${paddedDay}/${paddedMonth}`,
+      `${day}/${paddedMonth}`,
+      `${paddedDay}-${paddedMonth}`,
+      `${day}-${paddedMonth}`,
     ];
     const target = slides.find(slide => {
       const haystack = `${slide.title} ${slide.id}`;
-      return dateTokens.some(token => haystack.includes(token));
+      return dateTokensWithYear.some(token => haystack.includes(token)) ||
+        dateTokensWithoutYear.some(token => haystack.includes(token));
     });
     if (!target) {
       await sendTelegramReply(chatId, `⚠️ Geen OC-dagplanning gevonden voor <b>${escapeTelegramHtml(dateLabel)}</b>.\nDe OC-kiosk toont mogelijk alleen de actuele dag.`);
