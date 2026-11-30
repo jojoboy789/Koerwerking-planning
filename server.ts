@@ -785,7 +785,7 @@ async function createKoerdienstPdf(date: string, creatorName: string): Promise<B
     date, wasbussen: '', extra: [], updatedAt: null, updatedBy: null,
   };
   const generatedAt = new Date();
-  const generatedTime = generatedAt.toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit' });
+  const generatedTime = generatedAt.toLocaleTimeString('nl-BE', { timeZone: OC_PLANNING_TIME_ZONE, hour: '2-digit', minute: '2-digit' });
   let washBuses: string[] = ['', '', ''];
   try {
     const parsed = JSON.parse(record.wasbussen || '{}');
