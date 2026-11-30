@@ -817,11 +817,12 @@ async function createKoerdienstPdf(date: string, creatorName: string): Promise<B
     pdf.text(title.toUpperCase(), margin + 3, y + 4); y += 9;
   };
   const row = (labelText: string, value: string) => {
-    pdf.setFont('helvetica', 'bold'); pdf.setFontSize(8); pdf.setTextColor(23, 32, 43);
+    pdf.setFont('helvetica', 'bold'); pdf.setFontSize(7.5); pdf.setTextColor(23, 32, 43);
     pdf.text(labelText, margin + 3, y);
-    pdf.setFont('helvetica', 'normal'); pdf.setTextColor(51, 65, 85);
-    pdf.text(value || '—', margin + 43, y, { maxWidth: width - margin * 2 - 48 });
-    y += 6;
+    pdf.setFont('helvetica', 'normal'); pdf.setFontSize(7); pdf.setTextColor(51, 65, 85);
+    const lines = pdf.splitTextToSize(value || '—', width - margin * 2 - 48);
+    pdf.text(lines, margin + 43, y);
+    y += Math.max(5.5, lines.length * 4);
   };
 
   // Neem de OC-informatie van dezelfde datum mee in de Koerdienst-PDF.
@@ -836,11 +837,10 @@ async function createKoerdienstPdf(date: string, creatorName: string): Promise<B
     const slide = daySlides.find(item => tokens.some(token => (item.title + ' ' + item.id).includes(token)));
     if (slide) {
       section('OC PLANNING');
-      extractOCParkNumbers(slide.html).forEach(position => {
-        const plain = position.replace(/<[^>]+>/g, '').replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&');
-        const match = plain.match(/^(🅿️\s*)?(P\d+):\s*(.*)$/);
-        if (match) row(match[2], match[3]);
-      });
+      const positionSummary = extractOCParkNumbers(slide.html).map(position =>
+        position.replace(/<[^>]+>/g, '').replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/^🅿️\s*/, '')
+      ).join('   ·   ');
+      row('Posities', positionSummary || 'Geen posities');
       const trolley = extractTrolleyloodsText(slide.html);
       row('Trolleyloods', trolley || '—');
       const transport = extractTransportDoorKoerText(slide.html);
@@ -862,9 +862,8 @@ async function createKoerdienstPdf(date: string, creatorName: string): Promise<B
   if (record.extra?.length) record.extra.forEach(item => row('Manueel', item.text));
   else row('', 'Geen extra opdrachten');
 
-  section('STATUS');
-  row('Opgeslagen door', record.updatedBy || creatorName);
-  row('Laatst bijgewerkt', record.updatedAt ? new Date(record.updatedAt).toLocaleString('nl-BE', { timeZone: OC_PLANNING_TIME_ZONE }) : 'Nog niet opgeslagen');
+  pdf.setFont('helvetica', 'normal'); pdf.setFontSize(6); pdf.setTextColor(100, 116, 139);
+  pdf.text('Opgeslagen door: ' + (record.updatedBy || creatorName), margin + 2, Math.min(y + 2, half - 10), { maxWidth: width - margin * 2 - 4 });
 
   pdf.setDrawColor(226, 232, 240); pdf.line(margin, half - 4.5, width - margin, half - 4.5);
   pdf.setFont('helvetica', 'normal'); pdf.setFontSize(5.8); pdf.setTextColor(100, 116, 139);
