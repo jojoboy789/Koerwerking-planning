@@ -78,7 +78,7 @@ interface KoerDienstRecord {
 }
 
 interface TelegramWasbusConversation {
-  kind?: 'wasbus' | 'extra';
+  kind?: 'wasbus' | 'extra' | 'waske';
   step: 'date' | 'bus' | 'extra-text';
   date?: string;
   buses: string[];
@@ -1039,6 +1039,35 @@ async function handleTelegramConversation(chatId: number, text: string, userName
       return true;
     }
 
+    if (conversation.kind === 'waske') {
+      const record = (db.koerDienstRecords || []).find(item => item.date === date);
+      let buses = ['', '', ''];
+      try {
+        const parsed = JSON.parse(record?.wasbussen || '{}');
+        if (Array.isArray(parsed.buses)) buses = [...parsed.buses, '', '', ''].slice(0, 3).map((value: unknown) => String(value || ''));
+        else if (typeof parsed.bus === 'string') buses[0] = parsed.bus;
+      } catch {
+        if (record?.wasbussen && !record.wasbussen.startsWith('{')) buses[0] = record.wasbussen;
+      }
+      delete conversations[String(chatId)];
+      db.telegramWasbusConversations = conversations;
+      saveDatabase(db);
+      const loops = [
+        { loop: '15.51', binnen: '9:38', buiten: '14:39' },
+        { loop: '17.06', binnen: '9:46', buiten: '15:22' },
+        { loop: '18.28', binnen: '9:58', buiten: '14:06' },
+      ];
+      const lines = loops.map((item, index) =>
+        '🧺 <b>Loop ' + item.loop + '</b>\n🚌 Bus: <b>' + escapeTelegramHtml(buses[index] || 'Niet ingevuld') +
+        '</b>\n🕘 Binnen: ' + item.binnen + '\n🕒 Buiten: ' + item.buiten
+      );
+      await sendTelegramReply(chatId,
+        '🧼 <b>WASBUSSEN</b>\n📅 ' + readableDate + '\n\n' + lines.join('\n\n') +
+        (record ? '\n\n<em>Opgehaald uit Koerdienst.</em>' : '\n\n⚠️ Er is nog geen wasbusplanning opgeslagen voor deze datum.')
+      );
+      return true;
+    }
+
     conversation.kind = 'wasbus';
     conversation.step = 'bus';
     conversation.buses = [];
@@ -1122,6 +1151,7 @@ async function handleTelegramPlanningCommand(chatId: number, command: string, ar
     await sendTelegramReply(chatId,
       '🤖 <b>Koerwerking Planning</b>\n\n' +
       '<b>/wasbus</b> start het invoeren van de wasbussen voor vandaag, morgen of een datum.\n' +
+      '<b>/waske</b> toont de wasbussen voor vandaag of morgen.\n' +
       '<b>/extra</b> voegt een manuele extra opdracht toe aan de Koerdienst-fiche.\n' +
       '<b>/koerke</b> stuurt de Koerdienst-PDF van vandaag; geef optioneel een datum mee.\n\n' +
       '<b>/final</b> gevolgd door een datum: definitieve teamplanning\n' +
@@ -1138,6 +1168,18 @@ async function handleTelegramPlanningCommand(chatId: number, command: string, ar
     db.telegramWasbusConversations[String(chatId)] = { kind: 'wasbus', step: 'date', buses: [], updatedAt: new Date().toISOString(), userName: telegramUserName };
     saveDatabase(db);
     await sendTelegramReply(chatId, '🧺 <b>WASBUSSEN INVOEREN</b>\n\nVoor welke dag is de wasbusplanning?\n\nAntwoord met <b>vandaag</b>, <b>morgen</b> of geef zelf een datum in, bijvoorbeeld <code>01-12-2026</code>.');
+    return;
+  }
+
+  if (command === 'waske') {
+    db.telegramWasbusConversations = db.telegramWasbusConversations || {};
+    db.telegramWasbusConversations[String(chatId)] = {
+      kind: 'waske', step: 'date', buses: [], updatedAt: new Date().toISOString(), userName: telegramUserName,
+    };
+    saveDatabase(db);
+    await sendTelegramReply(chatId,
+      '🧼 <b>WASBUSSEN OPVRAGEN</b>\n\nVoor welke dag wil je de wasbussen zien?\n\nAntwoord met <b>vandaag</b> of <b>morgen</b>.'
+    );
     return;
   }
 
