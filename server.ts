@@ -639,6 +639,20 @@ function htmlToTelegramText(html: string): string {
     .trim();
 }
 
+function extractTrolleyloodsText(html: string): string {
+  const paragraphs = html.match(/<p\\b[^>]*>[\\s\\S]*?<\\/p>/gi) || [];
+  const paragraph = paragraphs.find(item =>
+    /Trolleyloods\\s*:/i.test(htmlToTelegramText(item))
+  );
+  if (!paragraph) return '';
+
+  // Doorgestreepte namen zijn geen actieve opdracht (bv. <s>Tom:</s> /).
+  const withoutStruckText = paragraph.replace(/<s\\b[^>]*>[\\s\\S]*?<\\/s>/gi, '');
+  return htmlToTelegramText(withoutStruckText)
+    .replace(/^.*?Trolleyloods\\s*:\\s*/i, '')
+    .trim();
+}
+
 function extractTransportDoorKoerText(html: string): string {
   // Zoek uitsluitend de HTML-paragraaf waarin de sectiekop staat.
   // Zo komen andere opdrachten, mededelingen en dagplanning niet in Telegram terecht.
@@ -784,7 +798,7 @@ async function handleTelegramPlanningCommand(chatId: number, command: string, ar
     }
 
     const labels: Record<string, string> = {
-      V: 'Vroeg', D: 'Dag', L: 'Laat', R: 'Rust', X: 'Vrij',
+      V: '🌅 Vroeg', D: '☀️ Dag', L: '🌙 Laat', R: '🛌 Rust', X: '🆓 Vrij',
     };
     const grouped = ['V', 'D', 'L', 'R', 'X'].map(code => ({
       code,
@@ -853,6 +867,7 @@ async function handleTelegramPlanningCommand(chatId: number, command: string, ar
       return;
     }
     const positions = extractOCParkNumbers(target.html);
+    const trolleyloodsText = extractTrolleyloodsText(target.html);
     const transportText = extractTransportDoorKoerText(target.html).trim();
     // Een lege sectie of uitsluitend "/" betekent dat er geen opdrachten zijn.
     const transportContent = !transportText || /^\/+$/u.test(transportText)
@@ -862,6 +877,7 @@ async function handleTelegramPlanningCommand(chatId: number, command: string, ar
     await sendTelegramReply(chatId,
       `🚌 <b>OC PLANNING</b>\n📅 ${escapeTelegramHtml(dateLabel)}\n━━━━━━━━━━━━━━━━\n\n` +
       positions.join('\n') +
+      `\n\n<b>Trolleyloods:</b> ${trolleyloodsText ? escapeTelegramHtml(trolleyloodsText) : '—'}` +
       `\n\n<b>Transport door Koer:</b>\n${transportContent}`
     );
   } catch (error) {
