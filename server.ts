@@ -682,8 +682,12 @@ function extractOCParkNumbers(html: string): string[] {
     const position = Number(heading[1]);
     const text = htmlToTelegramText(paragraph);
     const afterLabel = text.replace(/^\s*P\s*\d+\s*:\s*/i, '').trim();
-    const firstValue = afterLabel.match(/^\s*(\d+(?:\s*[,/+&-]\s*\d+)*)/);
-    if (firstValue) values.set(position, firstValue[1].replace(/\s+/g, ''));
+    // Namen/labels mogen vóór het voertuig- of positienummer staan.
+    // Cijfers tussen [ ... ] zijn toelichting (bv. opleidings- of km-codes)
+    // en worden bewust niet als positie meegenomen.
+    const operationalText = afterLabel.replace(/\[[^\]]*\]/g, ' ');
+    const numbers = operationalText.match(/\d+/g) || [];
+    if (numbers.length) values.set(position, numbers.join(' + '));
   }
   return wanted.map(position => {
     const value = values.get(position);
