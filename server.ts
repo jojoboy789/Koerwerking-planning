@@ -804,11 +804,15 @@ async function createKoerdienstPdf(date: string, creatorName: string): Promise<B
     const dd = String(day).padStart(2, '0');
     const mm = String(month).padStart(2, '0');
     const dayMonth = dd + '/' + mm;
-    const slideMeta = manifest.slides.find(slide => slide.dated && (
-      (slide.title || '').includes(dayMonth)
+    const candidates = await Promise.all(manifest.slides.filter(slide => slide.dated).map(async slide => ({
+      slide, html: await fetchOCPlanningSlideHtml(slide.id),
+    })));
+    const selected = candidates.find(({ slide, html }) => (
+      (slide.title || '').includes(dayMonth) ||
+      new RegExp('\\\\b' + dayMonth.replace('/', '\\\\/') + '\\\\b').test(html)
     ));
-    if (slideMeta) {
-      const html = await fetchOCPlanningSlideHtml(slideMeta.id);
+    if (selected) {
+      const html = selected.html;
       const paragraphs = (html.match(/<p\b[^>]*>[\s\S]*?<\/p>/gi) || [html])
         .map(paragraph => htmlToTelegramText(paragraph).replace(/\s+/g, ' ').trim())
         .filter(Boolean);
@@ -868,9 +872,9 @@ async function createKoerdienstPdf(date: string, creatorName: string): Promise<B
   const halfPageHeight = pageHeight / 2;
 
   const [year, month, day] = date.split('-').map(Number);
-  const workDateLabel = new Date(year, month - 1, day).toLocaleDateString('nl-BE', {
-    weekday: 'long', day: '2-digit', month: 'long', year: 'numeric',
-  });
+  const workDateLabel = new Intl.DateTimeFormat('nl-BE', {
+    timeZone: OC_PLANNING_TIME_ZONE, weekday: 'long', day: '2-digit', month: 'long', year: 'numeric',
+  }).format(new Date(Date.UTC(year, month - 1, day, 12)));
 
   const header = () => {
     pdf.setFillColor(23, 32, 43);
