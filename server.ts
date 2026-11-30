@@ -640,16 +640,16 @@ function htmlToTelegramText(html: string): string {
 }
 
 function extractTrolleyloodsText(html: string): string {
-  const paragraphs = html.match(/<p\\b[^>]*>[\\s\\S]*?<\\/p>/gi) || [];
+  const paragraphs = html.match(/<p\b[^>]*>[\s\S]*?<\/p>/gi) || [];
   const paragraph = paragraphs.find(item =>
-    /Trolleyloods\\s*:/i.test(htmlToTelegramText(item))
+    /Trolleyloods\s*:/i.test(htmlToTelegramText(item))
   );
   if (!paragraph) return '';
 
   // Doorgestreepte namen zijn geen actieve opdracht (bv. <s>Tom:</s> /).
-  const withoutStruckText = paragraph.replace(/<s\\b[^>]*>[\\s\\S]*?<\\/s>/gi, '');
+  const withoutStruckText = paragraph.replace(/<s\b[^>]*>[\s\S]*?<\/s>/gi, '');
   return htmlToTelegramText(withoutStruckText)
-    .replace(/^.*?Trolleyloods\\s*:\\s*/i, '')
+    .replace(/^.*?Trolleyloods\s*:\s*/i, '')
     .trim();
 }
 
