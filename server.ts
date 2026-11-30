@@ -784,97 +784,226 @@ async function createKoerdienstPdf(date: string, creatorName: string): Promise<B
   const record = (db.koerDienstRecords || []).find(item => item.date === date) || {
     date, wasbussen: '', extra: [], updatedAt: null, updatedBy: null,
   };
-  let buses = ['', '', ''];
+  const generatedAt = new Date();
+  const generatedTime = generatedAt.toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit' });
+  let washBuses: string[] = ['', '', ''];
   try {
     const parsed = JSON.parse(record.wasbussen || '{}');
-    if (Array.isArray(parsed.buses)) buses = [...parsed.buses, '', '', ''].slice(0, 3).map(value => String(value || ''));
-    else if (typeof parsed.bus === 'string') buses[0] = parsed.bus;
+    if (Array.isArray(parsed.buses)) washBuses = [...parsed.buses, '', '', ''].slice(0, 3).map((value: unknown) => String(value || ''));
+    else if (typeof parsed.bus === 'string') washBuses[0] = parsed.bus;
   } catch {
-    if (record.wasbussen && !record.wasbussen.startsWith('{')) buses[0] = record.wasbussen;
+    if (record.wasbussen && !record.wasbussen.startsWith('{')) washBuses[0] = record.wasbussen;
   }
 
-  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  const width = pdf.internal.pageSize.getWidth();
-  const half = pdf.internal.pageSize.getHeight() / 2;
-  const margin = 8;
-  const [year, month, day] = date.split('-').map(Number);
-  const label = new Intl.DateTimeFormat('nl-BE', {
-    timeZone: OC_PLANNING_TIME_ZONE, weekday: 'long', day: '2-digit', month: 'long', year: 'numeric',
-  }).format(new Date(Date.UTC(year, month - 1, day, 12)));
-
-  pdf.setFillColor(23, 32, 43);
-  pdf.roundedRect(margin, 5, width - margin * 2, 20, 2, 2, 'F');
-  pdf.setTextColor(255, 220, 0); pdf.setFont('helvetica', 'bold'); pdf.setFontSize(7);
-  pdf.text('DAGELIJKSE KOERWERKING', margin + 5, 10);
-  pdf.setTextColor(255, 255, 255); pdf.setFontSize(14);
-  pdf.text('KOERDIENST UITVOEREN', margin + 5, 18);
-  pdf.setFontSize(6); pdf.setTextColor(255, 220, 0);
-  pdf.text('AANGEMAAKT DOOR: ' + creatorName.slice(0, 55), width - margin - 3, 10, { align: 'right', maxWidth: width * .52 });
-  pdf.setTextColor(225, 231, 239); pdf.setFont('helvetica', 'normal');
-  pdf.text(label, width - margin - 3, 18, { align: 'right', maxWidth: width * .52 });
-
-  let y = 32;
-  const section = (title: string) => {
-    pdf.setFillColor(23, 32, 43); pdf.roundedRect(margin, y, width - margin * 2, 6, 1, 1, 'F');
-    pdf.setTextColor(255, 220, 0); pdf.setFont('helvetica', 'bold'); pdf.setFontSize(7);
-    pdf.text(title.toUpperCase(), margin + 3, y + 4); y += 9;
-  };
-  const row = (labelText: string, value: string) => {
-    pdf.setFont('helvetica', 'bold'); pdf.setFontSize(7.5); pdf.setTextColor(23, 32, 43);
-    pdf.text(labelText, margin + 3, y);
-    pdf.setFont('helvetica', 'normal'); pdf.setFontSize(7); pdf.setTextColor(51, 65, 85);
-    const lines = pdf.splitTextToSize(value || '—', width - margin * 2 - 48);
-    pdf.text(lines, margin + 43, y);
-    y += Math.max(5.5, lines.length * 4);
-  };
-
-  // Neem de OC-informatie van dezelfde datum mee in de Koerdienst-PDF.
+  // Zelfde OC-slide, PUT-, glazing-, keuring- en extra-extractie als KoerdienstView.
+  let putAssignments: Array<{ put: string; bus: string; description: string }> = [];
+  let transportTasks: Array<{ bus: string; description: string; glazing: boolean; keuring: boolean; extra: boolean }> = [];
   try {
     const manifest = await fetchOCPlanningManifest();
-    const daySlides = await Promise.all((manifest.slides || []).filter(slide => slide.dated).map(async slide => ({
-      ...slide, html: await fetchOCPlanningSlideHtml(slide.id),
-    })));
+    const [year, month, day] = date.split('-').map(Number);
     const dd = String(day).padStart(2, '0');
     const mm = String(month).padStart(2, '0');
-    const tokens = [dd + '/' + mm, day + '/' + mm, dd + '-' + mm, day + '-' + mm, dd + '-' + mm + '-' + year, year + '-' + mm + '-' + dd];
-    const slide = daySlides.find(item => tokens.some(token => (item.title + ' ' + item.id).includes(token)));
-    if (slide) {
-      section('OC PLANNING');
-      const positionSummary = extractOCParkNumbers(slide.html).map(position =>
-        position.replace(/<[^>]+>/g, '').replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/^🅿️\s*/, '')
-      ).join('   ·   ');
-      row('Posities', positionSummary || 'Geen posities');
-      const trolley = extractTrolleyloodsText(slide.html);
-      row('Trolleyloods', trolley || '—');
-      const transport = extractTransportDoorKoerText(slide.html);
-      row('Transport', transport && !/^\/+$/u.test(transport) ? transport : 'Geen opdrachten');
+    const dayMonth = dd + '/' + mm;
+    const slideMeta = manifest.slides.find(slide => slide.dated && (
+      (slide.title || '').includes(dayMonth)
+    ));
+    if (slideMeta) {
+      const html = await fetchOCPlanningSlideHtml(slideMeta.id);
+      const paragraphs = (html.match(/<p\b[^>]*>[\s\S]*?<\/p>/gi) || [html])
+        .map(paragraph => htmlToTelegramText(paragraph).replace(/\s+/g, ' ').trim())
+        .filter(Boolean);
+
+      for (const text of paragraphs) {
+        const match = text.match(/\b(P1[2-9]|P20)\s*:\s*(.*)/i);
+        if (!match) continue;
+        const busMatch = match[2].match(/\b(\d{4})\b/);
+        if (!busMatch) continue;
+        const afterBus = match[2].slice((busMatch.index || 0) + busMatch[0].length).trim();
+        const description = (afterBus.match(/^\[([^\]]+)\]/)?.[1] || afterBus.replace(/^[:\-–]\s*/, '')).trim();
+        putAssignments.push({ put: match[1].toUpperCase(), bus: busMatch[1], description });
+      }
+
+      const markerIndex = paragraphs.findIndex(text => /Transport\s+door\s+Koer\s*:/i.test(text));
+      if (markerIndex >= 0) {
+        const sectionText = paragraphs[markerIndex].replace(/^.*?Transport\s+door\s+Koer\s*:\s*/i, '').trim();
+        const addTask = (bus: string, description: string) => {
+          const cleanDescription = description.replace(/^[:\s]+|[:\s]+$/g, '').replace(/\s+/g, ' ').trim();
+          const lower = cleanDescription.toLowerCase();
+          const glazing = /glazing|ruiten|glas\b/.test(lower);
+          const keuring = /keuring|keuringsrit|keuren/.test(lower);
+          if (!transportTasks.some(task => task.bus === bus)) {
+            transportTasks.push({ bus, description: cleanDescription, glazing, keuring, extra: !glazing && !keuring });
+          }
+        };
+        const clauses = sectionText.split(/\s*&+\s*/).map(part => part.trim()).filter(Boolean);
+        for (const clause of clauses) {
+          const matches = Array.from(clause.matchAll(/\b\d{4}\b/g));
+          if (!matches.length) continue;
+          const prefix = clause.slice(0, matches[0].index ?? 0).replace(/[:\s-]+$/g, '').trim();
+          const last = matches[matches.length - 1];
+          const suffix = clause.slice((last.index ?? 0) + last[0].length).replace(/^[\s:,-]+/g, '').trim();
+          const description = prefix || (matches.length === 1 ? suffix : '');
+          matches.forEach(match => addTask(match[0], description));
+        }
+      }
     }
   } catch (error) {
-    console.warn('OC-informatie kon niet in de Telegram-Koerdienst-PDF worden opgenomen:', error);
+    console.warn('OC-data voor Koerdienst-PDF kon niet worden opgehaald:', error);
   }
 
-  section('WASBUSSEN');
+  const glazingTasks = transportTasks.filter(task => task.glazing);
+  const keuringTasks = transportTasks.filter(task => task.keuring);
+  const automaticExtraTasks = transportTasks.filter(task => task.extra);
+
+  // Dit is dezelfde A4-staand/halve-A4 PDF-opmaak als de Download PDF-knop
+  // in KoerdienstView.tsx: twee kolommen, dezelfde secties, rijen en schrijflijnen.
+  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = pdf.internal.pageSize.getWidth();
+  const pageHeight = pdf.internal.pageSize.getHeight();
+  const margin = 7;
+  const gap = 6;
+  const colWidth = (pageWidth - margin * 2 - gap) / 2;
+  const leftX = margin;
+  const rightX = margin + colWidth + gap;
+  const halfPageHeight = pageHeight / 2;
+
+  const [year, month, day] = date.split('-').map(Number);
+  const workDateLabel = new Date(year, month - 1, day).toLocaleDateString('nl-BE', {
+    weekday: 'long', day: '2-digit', month: 'long', year: 'numeric',
+  });
+
+  const header = () => {
+    pdf.setFillColor(23, 32, 43);
+    pdf.roundedRect(margin, 5, pageWidth - margin * 2, 19, 2, 2, 'F');
+    pdf.setFillColor(255, 220, 0);
+    pdf.roundedRect(margin + 3, 8, 1.6, 13, 0.8, 0.8, 'F');
+    pdf.setTextColor(255, 220, 0);
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(7);
+    pdf.text('DAGELIJKSE KOERWERKING', margin + 8, 10.5);
+    pdf.setTextColor(255, 255, 255);
+    pdf.setFontSize(15);
+    pdf.text('KOERDIENST UITVOEREN', margin + 8, 17.2);
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(6.2);
+    pdf.setTextColor(255, 220, 0);
+    pdf.text('AANGEMAAKT DOOR: ' + creatorName, pageWidth - margin - 4, 10.5, { align: 'right', maxWidth: pageWidth * 0.48 });
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(6.5);
+    pdf.setTextColor(225, 231, 239);
+    pdf.text(workDateLabel + '  ·  ' + generatedTime, pageWidth - margin - 4, 16.5, { align: 'right', maxWidth: pageWidth * 0.48 });
+  };
+  const section = (x: number, y: number, width: number, title: string) => {
+    pdf.setFillColor(23, 32, 43);
+    pdf.roundedRect(x, y, width, 6, 1.2, 1.2, 'F');
+    pdf.setTextColor(255, 220, 0);
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(7.2);
+    pdf.text(title.toUpperCase(), x + 2.5, y + 4.1);
+    return y + 8;
+  };
+  const compactRow = (x: number, y: number, width: number, label: string, value: string, index: number) => {
+    if (index % 2 === 0) {
+      pdf.setFillColor(245, 247, 250);
+      pdf.roundedRect(x, y - 3.2, width, 5.2, 0.8, 0.8, 'F');
+    }
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(7);
+    pdf.setTextColor(23, 32, 43);
+    pdf.text(label, x + 2, y);
+    pdf.setFont('helvetica', 'normal');
+    pdf.setTextColor(51, 65, 85);
+    const available = width - Math.min(34, pdf.getTextWidth(label) + 5) - 3;
+    const lines = pdf.splitTextToSize(value || '-', Math.max(15, available));
+    pdf.text(lines.slice(0, 1), x + Math.min(34, pdf.getTextWidth(label) + 5), y);
+    return y + 5.4;
+  };
+  const writingLines = (x: number, y: number, width: number, count: number, label?: string) => {
+    if (label) {
+      pdf.setFont('helvetica', 'bold');
+      pdf.setFontSize(6.2);
+      pdf.setTextColor(100, 116, 139);
+      pdf.text(label, x + 1, y);
+      y += 2.5;
+    }
+    pdf.setDrawColor(190, 199, 210);
+    for (let index = 0; index < count; index++) {
+      y += 5.2;
+      pdf.line(x + 1, y, x + width - 1, y);
+    }
+    return y + 2;
+  };
+
+  header();
+  let leftY = 28;
+  let rightY = 28;
+  leftY = section(leftX, leftY, colWidth, 'PUT · OC PLANNING');
+  if (putAssignments.length) {
+    putAssignments.forEach((item, index) => { leftY = compactRow(leftX, leftY, colWidth, item.put + '  ' + item.bus, item.description, index); });
+  } else {
+    leftY = compactRow(leftX, leftY, colWidth, '', 'Geen toegewezen bussen', 0);
+  }
+  leftY += 1;
+  leftY = section(leftX, leftY, colWidth, 'GLAZING');
+  if (glazingTasks.length) glazingTasks.forEach((item, index) => { leftY = compactRow(leftX, leftY, colWidth, item.bus, item.description, index); });
+  else leftY = compactRow(leftX, leftY, colWidth, '', 'Geen opdrachten', 0);
+
+  leftY += 1;
+  leftY = section(leftX, leftY, colWidth, 'WASBUSSEN');
   const washRows = [
     { loop: '15.51', binnen: '9:38', buiten: '14:39' },
     { loop: '17.06', binnen: '9:46', buiten: '15:22' },
     { loop: '18.28', binnen: '9:58', buiten: '14:06' },
   ];
-  washRows.forEach((item, index) => row(item.loop, 'Bus: ' + (buses[index] || '________') + '   |   Binnen: ' + item.binnen + '   |   Buiten: ' + item.buiten));
+  pdf.setFillColor(235, 239, 244);
+  pdf.roundedRect(leftX, leftY - 2.5, colWidth, 5, 0.8, 0.8, 'F');
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(6.2);
+  pdf.setTextColor(71, 85, 105);
+  pdf.text('LOOP', leftX + 2, leftY + 0.7);
+  pdf.text('BUS', leftX + 23, leftY + 0.7);
+  pdf.text('BINNEN', leftX + 54, leftY + 0.7);
+  pdf.text('BUITEN', leftX + 74, leftY + 0.7);
+  leftY += 6;
+  washRows.forEach((item, index) => {
+    if (index % 2 === 0) {
+      pdf.setFillColor(245, 247, 250);
+      pdf.roundedRect(leftX, leftY - 3.2, colWidth, 5.2, 0.8, 0.8, 'F');
+    }
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(7);
+    pdf.setTextColor(23, 32, 43);
+    pdf.text(item.loop, leftX + 2, leftY);
+    pdf.setFont('helvetica', 'normal');
+    pdf.setTextColor(51, 65, 85);
+    pdf.text(String(washBuses[index] || '________'), leftX + 23, leftY);
+    pdf.text(item.binnen, leftX + 54, leftY);
+    pdf.text(item.buiten, leftX + 74, leftY);
+    leftY += 5.4;
+  });
 
-  section('EXTRA OPDRACHTEN');
-  if (record.extra?.length) record.extra.forEach(item => row('Manueel', item.text));
-  else row('', 'Geen extra opdrachten');
+  rightY = section(rightX, rightY, colWidth, 'KEURING');
+  if (keuringTasks.length) keuringTasks.forEach((item, index) => { rightY = compactRow(rightX, rightY, colWidth, item.bus, item.description, index); });
+  else rightY = compactRow(rightX, rightY, colWidth, '', 'Geen opdrachten', 0);
+  rightY = writingLines(rightX, rightY + 1, colWidth, 3, 'AANVULLINGEN / NOTITIES');
+  rightY += 1;
+  rightY = section(rightX, rightY, colWidth, 'EXTRA');
+  let extraIndex = 0;
+  automaticExtraTasks.forEach(item => { rightY = compactRow(rightX, rightY, colWidth, item.bus, item.description || 'Extra opdracht', extraIndex++); });
+  (record.extra || []).forEach(item => { rightY = compactRow(rightX, rightY, colWidth, 'Manueel', item.text, extraIndex++); });
+  if (!extraIndex) rightY = compactRow(rightX, rightY, colWidth, '', 'Geen extra opdrachten', 0);
+  rightY = writingLines(rightX, rightY + 1, colWidth, 4, 'VRIJE EXTRA OPDRACHTEN / NOTITIES');
 
-  pdf.setFont('helvetica', 'normal'); pdf.setFontSize(6); pdf.setTextColor(100, 116, 139);
-  pdf.text('Opgeslagen door: ' + (record.updatedBy || creatorName), margin + 2, Math.min(y + 2, half - 10), { maxWidth: width - margin * 2 - 4 });
+  pdf.setDrawColor(226, 232, 240);
+  pdf.line(margin, halfPageHeight - 4.5, pageWidth - margin, halfPageHeight - 4.5);
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(5.8);
+  pdf.setTextColor(100, 116, 139);
+  pdf.text('KOERWERKING · INTERNE KOERDIENSTFICHE', margin, halfPageHeight - 2);
+  pdf.text('A4 STAAND · HALVE PAGINA', pageWidth - margin, halfPageHeight - 2, { align: 'right' });
 
-  pdf.setDrawColor(226, 232, 240); pdf.line(margin, half - 4.5, width - margin, half - 4.5);
-  pdf.setFont('helvetica', 'normal'); pdf.setFontSize(5.8); pdf.setTextColor(100, 116, 139);
-  pdf.text('KOERWERKING · INTERNE KOERDIENSTFICHE', margin, half - 2);
-  pdf.text('A4 STAAND · HALVE PAGINA', width - margin, half - 2, { align: 'right' });
   return Buffer.from(pdf.output('arraybuffer'));
 }
-
 async function handleTelegramConversation(chatId: number, text: string, userName: string): Promise<boolean> {
   const conversations = db.telegramWasbusConversations || {};
   const conversation = conversations[String(chatId)];
@@ -944,7 +1073,7 @@ async function handleTelegramConversation(chatId: number, text: string, userName
   return true;
 }
 
-async function handleTelegramPlanningCommand(chatId: number, command: string, args: string): Promise<void> {
+async function handleTelegramPlanningCommand(chatId: number, command: string, args: string, telegramUserName = 'Telegram'): Promise<void> {
   if (command === 'start' || command === 'help' || command === 'hulp') {
     await sendTelegramReply(chatId,
       '🤖 <b>Koerwerking Planning</b>\n\n' +
@@ -975,7 +1104,7 @@ async function handleTelegramPlanningCommand(chatId: number, command: string, ar
     }
     const date = `${parsed.year}-${String(parsed.month).padStart(2, '0')}-${String(parsed.day).padStart(2, '0')}`;
     await sendTelegramReply(chatId, '📄 Ik maak de Koerdienst-PDF klaar...');
-    const pdf = await createKoerdienstPdf(date, 'Telegram');
+    const pdf = await createKoerdienstPdf(date, telegramUserName);
     await sendTelegramDocument(chatId, pdf, `Koerdienst-${date}.pdf`, `🚍 Koerdienstfiche · ${telegramDateLabel(parsed.year, parsed.month, parsed.day)}`);
     return;
   }
@@ -1138,7 +1267,7 @@ async function startServer() {
     try {
       const senderName = [message.from?.first_name, message.from?.last_name].filter(Boolean).join(' ') || 'Telegram';
       if (parsed.command) {
-        await handleTelegramPlanningCommand(chatId, parsed.command, parsed.args);
+        await handleTelegramPlanningCommand(chatId, parsed.command, parsed.args, senderName);
       } else {
         await handleTelegramConversation(chatId, message.text, senderName);
       }
