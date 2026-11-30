@@ -673,35 +673,6 @@ async function handleTelegramPlanningCommand(chatId: number, command: string, ar
   }
 }
 
-// Webhook voor inkomende Telegram-updates. Beveiligd met TELEGRAM_WEBHOOK_SECRET.
-app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
-  const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
-  if (!secret || req.header('X-Telegram-Bot-Api-Secret-Token') !== secret) {
-    return res.sendStatus(401);
-  }
-
-  const update = req.body as {
-    message?: { text?: string; chat?: { id?: number }; from?: { is_bot?: boolean } };
-  };
-  const message = update?.message;
-  const chatId = message?.chat?.id;
-  if (!message?.text || typeof chatId !== 'number' || message.from?.is_bot) return res.sendStatus(200);
-
-  const parsed = parseTelegramCommand(message.text);
-  if (!parsed.command) return res.sendStatus(200);
-
-  // Telegram vereist een snelle 200-ontvangstbevestiging.
-  res.sendStatus(200);
-  try {
-    await handleTelegramPlanningCommand(chatId, parsed.command, parsed.args);
-  } catch (error) {
-    console.error('Telegram-commando mislukt:', error);
-    try { await sendTelegramReply(chatId, '❌ Er ging iets mis bij het ophalen van de planning.'); } catch (sendError) {
-      console.error('Telegram-foutantwoord kon niet worden verstuurd:', sendError);
-    }
-  }
-});
-
 async function startServer() {
   const app = express();
   app.use(express.json());
