@@ -77,7 +77,16 @@ interface KoerDienstRecord {
   updatedBy: string;
 }
 
+interface TelegramWasbusConversation {
+  step: 'date' | 'bus';
+  date?: string;
+  buses: string[];
+  updatedAt: string;
+  userName: string;
+}
+
 interface DatabaseSchema {
+  telegramWasbusConversations?: Record<string, TelegramWasbusConversation>;
   koerDienstRecords?: KoerDienstRecord[];
   specialDays: StoredSpecialDay[];
   users: StoredUser[];
@@ -173,6 +182,7 @@ function loadDatabase(): DatabaseSchema {
     return {
   ...data,
   koerDienstRecords: Array.isArray(data.koerDienstRecords) ? data.koerDienstRecords : [],
+  telegramWasbusConversations: data.telegramWasbusConversations && typeof data.telegramWasbusConversations === 'object' ? data.telegramWasbusConversations : {},
   specialDays: Array.isArray(data.specialDays) ? data.specialDays : [],
   maintenance: data.maintenance || {
     enabled: false,
@@ -740,16 +750,203 @@ async function sendTelegramReply(chatId: number, text: string): Promise<void> {
   if (!response.ok || result.ok !== true) throw new Error(result.description || `Telegram HTTP ${response.status}`);
 }
 
+
+function belgianDateKey(offsetDays = 0): string {
+  const now = new Date();
+  const local = new Intl.DateTimeFormat('en-CA', {
+    timeZone: OC_PLANNING_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(now);
+  const [year, month, day] = local.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day + offsetDays, 12));
+  return date.toISOString().slice(0, 10);
+}
+
+function isValidTelegramBusNumber(value: string): boolean {
+  return /^\d{4}$/.test(value) || /^\/+$/.test(value) || /^(geen|geen bus|nvt)$/i.test(value.trim());
+}
+
+async function sendTelegramDocument(chatId: number, pdfBuffer: Buffer, filename: string, caption: string): Promise<void> {
+  const botToken = process.env.TELEGRAM_BOT_TOKEN;
+  if (!botToken) throw new Error('TELEGRAM_BOT_TOKEN ontbreekt.');
+  const form = new FormData();
+  form.append('chat_id', String(chatId));
+  form.append('caption', caption);
+  form.append('document', new Blob([new Uint8Array(pdfBuffer)], { type: 'application/pdf' }), filename);
+  const response = await fetch(\`https://api.telegram.org/bot\${botToken}/sendDocument\`, {
+    method: 'POST', body: form, signal: AbortSignal.timeout(30000),
+  });
+  const result = await response.json() as { ok?: boolean; description?: string };
+  if (!response.ok || result.ok !== true) throw new Error(result.description || \`Telegram HTTP \${response.status}\`);
+}
+
+async function createKoerdienstPdf(date: string, creatorName: string): Promise<Buffer> {
+  const record = (db.koerDienstRecords || []).find(item => item.date === date) || {
+    date, wasbussen: '', extra: [], updatedAt: null, updatedBy: null,
+  };
+  let buses = ['', '', ''];
+  try {
+    const parsed = JSON.parse(record.wasbussen || '{}');
+    if (Array.isArray(parsed.buses)) buses = [...parsed.buses, '', '', ''].slice(0, 3).map(value => String(value || ''));
+    else if (typeof parsed.bus === 'string') buses[0] = parsed.bus;
+  } catch {
+    if (record.wasbussen && !record.wasbussen.startsWith('{')) buses[0] = record.wasbussen;
+  }
+
+  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const width = pdf.internal.pageSize.getWidth();
+  const half = pdf.internal.pageSize.getHeight() / 2;
+  const margin = 8;
+  const dateLabel = (() => {
+    const [y, m, d] = date.split('-').map(Number);
+    return new Intl.DateTimeFormat('nl-BE', { timeZone: OC_PLANNING_TIME_ZONE, weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' }).format(new Date(Date.UTC(y, m - 1, d, 12)));
+  })();
+  pdf.setFillColor(23, 32, 43);
+  pdf.roundedRect(margin, 5, width - margin * 2, 20, 2, 2, 'F');
+  pdf.setTextColor(255, 220, 0); pdf.setFont('helvetica', 'bold'); pdf.setFontSize(7);
+  pdf.text('DAGELIJKSE KOERWERKING', margin + 5, 10);
+  pdf.setTextColor(255, 255, 255); pdf.setFontSize(14);
+  pdf.text('KOERDIENST UITVOEREN', margin + 5, 18);
+  pdf.setFontSize(6); pdf.setTextColor(255, 220, 0);
+  pdf.text(\`AANGEMAAKT DOOR: \${creatorName.slice(0, 55)}\`, width - margin - 3, 10, { align: 'right', maxWidth: width * .52 });
+  pdf.setTextColor(225, 231, 239); pdf.setFont('helvetica', 'normal');
+  pdf.text(dateLabel, width - margin - 3, 18, { align: 'right', maxWidth: width * .52 });
+
+  let y = 32;
+  const section = (title: string) => {
+    pdf.setFillColor(23, 32, 43); pdf.roundedRect(margin, y, width - margin * 2, 6, 1, 1, 'F');
+    pdf.setTextColor(255, 220, 0); pdf.setFont('helvetica', 'bold'); pdf.setFontSize(7);
+    pdf.text(title.toUpperCase(), margin + 3, y + 4); y += 9;
+  };
+  const row = (label: string, value: string) => {
+    pdf.setFont('helvetica', 'bold'); pdf.setFontSize(8); pdf.setTextColor(23, 32, 43);
+    pdf.text(label, margin + 3, y);
+    pdf.setFont('helvetica', 'normal'); pdf.setTextColor(51, 65, 85);
+    pdf.text(value || '—', margin + 43, y, { maxWidth: width - margin * 2 - 48 });
+    y += 6;
+  };
+
+  section('WASBUSSEN');
+  const washRows = [
+    { loop: '15.51', binnen: '9:38', buiten: '14:39' },
+    { loop: '17.06', binnen: '9:46', buiten: '15:22' },
+    { loop: '18.28', binnen: '9:58', buiten: '14:06' },
+  ];
+  washRows.forEach((item, index) => row(item.loop, \`Bus: \${buses[index] || '________'}   |   Binnen: \${item.binnen}   |   Buiten: \${item.buiten}\`));
+
+  section('EXTRA OPDRACHTEN');
+  if (record.extra?.length) record.extra.forEach(item => row('Manueel', item.text));
+  else row('', 'Geen extra opdrachten');
+
+  section('STATUS');
+  row('Opgeslagen door', record.updatedBy || creatorName);
+  row('Laatst bijgewerkt', record.updatedAt ? new Date(record.updatedAt).toLocaleString('nl-BE', { timeZone: OC_PLANNING_TIME_ZONE }) : 'Nog niet opgeslagen');
+
+  pdf.setDrawColor(226, 232, 240); pdf.line(margin, half - 4.5, width - margin, half - 4.5);
+  pdf.setFont('helvetica', 'normal'); pdf.setFontSize(5.8); pdf.setTextColor(100, 116, 139);
+  pdf.text('KOERWERKING · INTERNE KOERDIENSTFICHE', margin, half - 2);
+  pdf.text('A4 STAAND · HALVE PAGINA', width - margin, half - 2, { align: 'right' });
+  return Buffer.from(pdf.output('arraybuffer'));
+}
+
+async function handleTelegramConversation(chatId: number, text: string, userName: string): Promise<boolean> {
+  const conversations = db.telegramWasbusConversations || {};
+  const conversation = conversations[String(chatId)];
+  if (!conversation) return false;
+
+  const answer = text.trim();
+  if (conversation.step === 'date') {
+    let date: string;
+    if (/^(vandaag|vandaag graag)$/i.test(answer)) date = belgianDateKey(0);
+    else if (/^(morgen|morgen graag)$/i.test(answer)) date = belgianDateKey(1);
+    else {
+      const parsed = parseTelegramDate(answer);
+      if (!parsed) {
+        await sendTelegramReply(chatId, '❗ Ik herken die datum niet. Antwoord met <b>vandaag</b>, <b>morgen</b> of bijvoorbeeld <code>01-12-2026</code>.');
+        return true;
+      }
+      date = \`\${parsed.year}-\${String(parsed.month).padStart(2, '0')}-\${String(parsed.day).padStart(2, '0')}\`;
+    }
+    conversation.date = date;
+    conversation.step = 'bus';
+    conversation.buses = [];
+    conversation.updatedAt = new Date().toISOString();
+    saveDatabase(db);
+    await sendTelegramReply(chatId, \`📅 Prima! Wasbussen voor <b>\${escapeTelegramHtml(telegramDateLabel(...date.split('-').map(Number) as [number, number, number]))}</b>.\\n\\nGeef nu het busnummer voor loop <b>15.51</b>. (4 cijfers, of <code>/</code> als er geen bus is.)\`);
+    return true;
+  }
+
+  if (!isValidTelegramBusNumber(answer)) {
+    const loop = ['15.51', '17.06', '18.28'][conversation.buses.length] || '15.51';
+    await sendTelegramReply(chatId, \`❗ Geef een busnummer van 4 cijfers in voor loop <b>\${loop}</b>, of <code>/</code> als er geen bus is.\`);
+    return true;
+  }
+
+  conversation.buses.push(/^\/+$/.test(answer) || /^(geen|geen bus|nvt)$/i.test(answer) ? '' : answer);
+  conversation.updatedAt = new Date().toISOString();
+  const loops = ['15.51', '17.06', '18.28'];
+  if (conversation.buses.length < 3) {
+    saveDatabase(db);
+    await sendTelegramReply(chatId, \`✅ Loop <b>\${loops[conversation.buses.length - 1]}</b> genoteerd.\\n\\nWelk busnummer hoort bij loop <b>\${loops[conversation.buses.length]}</b>?\`);
+    return true;
+  }
+
+  const date = conversation.date!;
+  db.koerDienstRecords = db.koerDienstRecords || [];
+  const existingIndex = db.koerDienstRecords.findIndex(item => item.date === date);
+  const previous = existingIndex >= 0 ? db.koerDienstRecords[existingIndex] : null;
+  const record: KoerDienstRecord = {
+    date,
+    wasbussen: JSON.stringify({ buses: conversation.buses }),
+    extra: previous?.extra || [],
+    updatedAt: new Date().toISOString(),
+    updatedBy: userName || 'Telegram',
+  };
+  if (existingIndex >= 0) db.koerDienstRecords[existingIndex] = record;
+  else db.koerDienstRecords.push(record);
+  delete conversations[String(chatId)];
+  db.telegramWasbusConversations = conversations;
+  saveDatabase(db);
+  await sendTelegramReply(chatId,
+    \`🎉 <b>Wasbussen opgeslagen!</b>\\n📅 \${escapeTelegramHtml(telegramDateLabel(...date.split('-').map(Number) as [number, number, number]))}\\n\\n\` +
+    loops.map((loop, index) => \`• <b>\${loop}:</b> \${record.wasbussen ? (conversation.buses[index] || 'Geen bus') : 'Geen bus'}\`).join('\\n') +
+    '\\n\\nDe gegevens staan nu op de Koerdienst-pagina: <a href="https://koerwerking.capturedcode.com/koerdienst">Koerdienst uitvoeren</a>.'
+  );
+  return true;
+}
+
 async function handleTelegramPlanningCommand(chatId: number, command: string, args: string): Promise<void> {
   if (command === 'start' || command === 'help' || command === 'hulp') {
     await sendTelegramReply(chatId,
       '🤖 <b>Koerwerking Planning</b>\n\n' +
+      '<b>/wasbus</b> start het invoeren van de wasbussen voor vandaag, morgen of een datum.\n' +
+      '<b>/koerke</b> stuurt de Koerdienst-PDF van vandaag; geef optioneel een datum mee.\n\n' +
       '<b>/final</b> gevolgd door een datum: definitieve teamplanning\n' +
       'Voorbeeld: <code>/final 30-11-2026</code>\n\n' +
       '<b>/oc</b> gevolgd door een datum: OC-posities P20 t/m P12\n' +
       'Voorbeeld: <code>/oc 30-11-2026</code>\n\n' +
       'Zonder datum gebruikt de bot vandaag.'
     );
+    return;
+  }
+
+  if (command === 'wasbus') {
+    db.telegramWasbusConversations = db.telegramWasbusConversations || {};
+    db.telegramWasbusConversations[String(chatId)] = { step: 'date', buses: [], updatedAt: new Date().toISOString(), userName: 'Telegram' };
+    saveDatabase(db);
+    await sendTelegramReply(chatId, '🧺 <b>WASBUSSEN INVOEREN</b>\n\nVoor welke dag is de wasbusplanning?\n\nAntwoord met <b>vandaag</b>, <b>morgen</b> of geef zelf een datum in, bijvoorbeeld <code>01-12-2026</code>.');
+    return;
+  }
+
+  if (command === 'koerke') {
+    const parsed = args ? parseTelegramDate(args) : parseTelegramDate(belgianDateKey());
+    if (!parsed) {
+      await sendTelegramReply(chatId, '❗ Ongeldige datum. Gebruik bijvoorbeeld <code>/koerke 01-12-2026</code>.');
+      return;
+    }
+    const date = `${parsed.year}-${String(parsed.month).padStart(2, '0')}-${String(parsed.day).padStart(2, '0')}`;
+    await sendTelegramReply(chatId, '📄 Ik maak de Koerdienst-PDF klaar...');
+    const pdf = await createKoerdienstPdf(date, 'Telegram');
+    await sendTelegramDocument(chatId, pdf, `Koerdienst-${date}.pdf`, `🚍 Koerdienstfiche · ${telegramDateLabel(parsed.year, parsed.month, parsed.day)}`);
     return;
   }
 
@@ -898,19 +1095,23 @@ async function startServer() {
     }
   
     const update = req.body as {
-      message?: { text?: string; chat?: { id?: number }; from?: { is_bot?: boolean } };
+      message?: { text?: string; chat?: { id?: number }; from?: { is_bot?: boolean; first_name?: string; last_name?: string } };
     };
     const message = update?.message;
     const chatId = message?.chat?.id;
     if (!message?.text || typeof chatId !== 'number' || message.from?.is_bot) return res.sendStatus(200);
   
     const parsed = parseTelegramCommand(message.text);
-    if (!parsed.command) return res.sendStatus(200);
   
     // Telegram vereist een snelle 200-ontvangstbevestiging.
     res.sendStatus(200);
     try {
-      await handleTelegramPlanningCommand(chatId, parsed.command, parsed.args);
+      const senderName = [message.from?.first_name, message.from?.last_name].filter(Boolean).join(' ') || 'Telegram';
+      if (parsed.command) {
+        await handleTelegramPlanningCommand(chatId, parsed.command, parsed.args);
+      } else {
+        await handleTelegramConversation(chatId, message.text, senderName);
+      }
     } catch (error) {
       console.error('Telegram-commando mislukt:', error);
       try { await sendTelegramReply(chatId, '❌ Er ging iets mis bij het ophalen van de planning.'); } catch (sendError) {
@@ -927,6 +1128,7 @@ async function startServer() {
       console.log('🔥 Loaded database state from Cloud Firestore successfully.');
       db = {
   koerDienstRecords: Array.isArray((remoteData as any).koerDienstRecords) ? (remoteData as any).koerDienstRecords : db.koerDienstRecords || [],
+  telegramWasbusConversations: (remoteData as any).telegramWasbusConversations || db.telegramWasbusConversations || {},
   users: remoteData.users,
   specialDays: Array.isArray(remoteData.specialDays) ? remoteData.specialDays : db.specialDays || [],
   plannings: remoteData.plannings || [],
