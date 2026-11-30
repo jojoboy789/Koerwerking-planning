@@ -872,7 +872,7 @@ async function handleTelegramPlanningCommand(chatId: number, command: string, ar
       return { name: user.name, shift: typeof shift === 'string' ? shift.trim() : '' };
     }).filter(item => item.shift && item.shift !== 'X');
 
-    const isFinal = assignments.length > 0 && activeUsers.every(user => {
+    const isFinal = activeUsers.length > 0 && activeUsers.every(user => {
       const planning = db.plannings.find(item => item.userId === user.id && item.year === year && item.month === month);
       return Boolean(planning?.isFinal || Object.prototype.hasOwnProperty.call(planning?.finalDays || {}, day));
     });
