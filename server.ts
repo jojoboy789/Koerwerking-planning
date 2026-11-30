@@ -510,6 +510,135 @@ async function sendTelegramNotification(message: string): Promise<boolean> {
   }
 }
 
+const OC_PLANNING_BASE_URL = 'https://oc-gbr.meta-technics.be';
+const OC_PLANNING_APP_URL = 'https://koerwerking.capturedcode.com/OC-planning';
+// === OC PLANNING TELEGRAM MONITOR ===
+
+interface OCPlanningSlide {
+  id: string;
+  title: string;
+  seconds: number;
+  urgent: boolean;
+  dated: boolean;
+  version: string;
+  updated_at: string;
+  expires: string | null;
+}
+
+interface OCPlanningManifest {
+  generated_at?: string;
+  poll_seconds?: number;
+  slides?: OCPlanningSlide[];
+}
+
+let previousOCPlanningFingerprint: string | null = null;
+let ocPlanningMonitorStarted = false;
+
+async function fetchOCPlanningManifest(): Promise<OCPlanningManifest> {
+  const apiToken = process.env.OC_PLANNING_API_TOKEN;
+
+  if (!apiToken) {
+    throw new Error('OC_PLANNING_API_TOKEN ontbreekt.');
+  }
+
+  const response = await fetch(
+    `${OC_PLANNING_BASE_URL}/kiosk/manifest.json`,
+    {
+      headers: {
+        Authorization: `Bearer ${apiToken}`,
+        Accept: 'application/json',
+      },
+      signal: AbortSignal.timeout(15000),
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error(`OC Planning manifest gaf HTTP ${response.status}.`);
+  }
+
+  const manifest = await response.json() as OCPlanningManifest;
+
+  if (!Array.isArray(manifest.slides)) {
+    throw new Error('Ongeldige OC Planning manifest ontvangen.');
+  }
+
+  return manifest;
+}
+
+async function fetchOCPlanningSlideHtml(slideId: string): Promise<string> {
+  const apiToken = process.env.OC_PLANNING_API_TOKEN;
+
+  if (!apiToken) {
+    throw new Error('OC_PLANNING_API_TOKEN ontbreekt.');
+  }
+
+  if (!/^[a-zA-Z0-9_-]+$/.test(slideId)) {
+    throw new Error('Ongeldige OC Planning slide-ID.');
+  }
+
+  const response = await fetch(
+    `${OC_PLANNING_BASE_URL}/kiosk/slides/${encodeURIComponent(slideId)}.html`,
+    {
+      headers: {
+        Authorization: `Bearer ${apiToken}`,
+        Accept: 'text/html',
+      },
+      signal: AbortSignal.timeout(15000),
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error(`OC Planning slide gaf HTTP ${response.status}.`);
+  }
+
+  return response.text();
+}
+
+function escapeTelegramHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function htmlToTelegramText(html: string): string {
+  return html
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|section|article|h[1-6]|li|tr)>/gi, '\n')
+    .replace(/<li\b[^>]*>/gi, '• ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&egrave;/gi, 'è')
+    .replace(/&eacute;/gi, 'é')
+    .replace(/&euml;/gi, 'ë')
+    .replace(/&agrave;/gi, 'à')
+    .replace(/&ocirc;/gi, 'ô')
+    .replace(/&uuml;/gi, 'ü')
+    .replace(/&ndash;/gi, '–')
+    .replace(/&mdash;/gi, '—')
+    .replace(/&rsquo;/gi, '’')
+    .replace(/&lsquo;/gi, '‘')
+    .replace(/&rdquo;/gi, '”')
+    .replace(/&ldquo;/gi, '“')
+    .replace(/&hellip;/gi, '…')
+    .replace(/&#(\d+);/g, (_, code) =>
+      String.fromCodePoint(Number(code))
+    )
+    .replace(/&#x([0-9a-f]+);/gi, (_, code) =>
+      String.fromCodePoint(parseInt(code, 16))
+    )
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 function parseTelegramCommand(text: string): { command: string; args: string } {
   const match = text.trim().match(/^\/(\w+)(?:@[\w]+)?(?:\s+([\s\S]*))?$/);
   return match
@@ -1099,135 +1228,6 @@ async function verifySchedulerRequest(req: Request): Promise<boolean> {
     console.error('Scheduler-authenticatie mislukt:', error);
     return false;
   }
-}
-
-const OC_PLANNING_BASE_URL = 'https://oc-gbr.meta-technics.be';
-const OC_PLANNING_APP_URL = 'https://koerwerking.capturedcode.com/OC-planning';
-// === OC PLANNING TELEGRAM MONITOR ===
-
-interface OCPlanningSlide {
-  id: string;
-  title: string;
-  seconds: number;
-  urgent: boolean;
-  dated: boolean;
-  version: string;
-  updated_at: string;
-  expires: string | null;
-}
-
-interface OCPlanningManifest {
-  generated_at?: string;
-  poll_seconds?: number;
-  slides?: OCPlanningSlide[];
-}
-
-let previousOCPlanningFingerprint: string | null = null;
-let ocPlanningMonitorStarted = false;
-
-async function fetchOCPlanningManifest(): Promise<OCPlanningManifest> {
-  const apiToken = process.env.OC_PLANNING_API_TOKEN;
-
-  if (!apiToken) {
-    throw new Error('OC_PLANNING_API_TOKEN ontbreekt.');
-  }
-
-  const response = await fetch(
-    `${OC_PLANNING_BASE_URL}/kiosk/manifest.json`,
-    {
-      headers: {
-        Authorization: `Bearer ${apiToken}`,
-        Accept: 'application/json',
-      },
-      signal: AbortSignal.timeout(15000),
-    }
-  );
-
-  if (!response.ok) {
-    throw new Error(`OC Planning manifest gaf HTTP ${response.status}.`);
-  }
-
-  const manifest = await response.json() as OCPlanningManifest;
-
-  if (!Array.isArray(manifest.slides)) {
-    throw new Error('Ongeldige OC Planning manifest ontvangen.');
-  }
-
-  return manifest;
-}
-
-async function fetchOCPlanningSlideHtml(slideId: string): Promise<string> {
-  const apiToken = process.env.OC_PLANNING_API_TOKEN;
-
-  if (!apiToken) {
-    throw new Error('OC_PLANNING_API_TOKEN ontbreekt.');
-  }
-
-  if (!/^[a-zA-Z0-9_-]+$/.test(slideId)) {
-    throw new Error('Ongeldige OC Planning slide-ID.');
-  }
-
-  const response = await fetch(
-    `${OC_PLANNING_BASE_URL}/kiosk/slides/${encodeURIComponent(slideId)}.html`,
-    {
-      headers: {
-        Authorization: `Bearer ${apiToken}`,
-        Accept: 'text/html',
-      },
-      signal: AbortSignal.timeout(15000),
-    }
-  );
-
-  if (!response.ok) {
-    throw new Error(`OC Planning slide gaf HTTP ${response.status}.`);
-  }
-
-  return response.text();
-}
-
-function escapeTelegramHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
-
-function htmlToTelegramText(html: string): string {
-  return html
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|section|article|h[1-6]|li|tr)>/gi, '\n')
-    .replace(/<li\b[^>]*>/gi, '• ')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&egrave;/gi, 'è')
-    .replace(/&eacute;/gi, 'é')
-    .replace(/&euml;/gi, 'ë')
-    .replace(/&agrave;/gi, 'à')
-    .replace(/&ocirc;/gi, 'ô')
-    .replace(/&uuml;/gi, 'ü')
-    .replace(/&ndash;/gi, '–')
-    .replace(/&mdash;/gi, '—')
-    .replace(/&rsquo;/gi, '’')
-    .replace(/&lsquo;/gi, '‘')
-    .replace(/&rdquo;/gi, '”')
-    .replace(/&ldquo;/gi, '“')
-    .replace(/&hellip;/gi, '…')
-    .replace(/&#(\d+);/g, (_, code) =>
-      String.fromCodePoint(Number(code))
-    )
-    .replace(/&#x([0-9a-f]+);/gi, (_, code) =>
-      String.fromCodePoint(parseInt(code, 16))
-    )
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
 }
 
 /**
