@@ -29,6 +29,7 @@ const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 const HASH_SALT = process.env.ACCESS_CODE_SALT || 'NEON_TOKYO_SALT_v1_99x#';
 const DATA_DIR = path.join(process.cwd(), 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
+const OC_PLANNING_TIME_ZONE = 'Europe/Brussels';
 
 // Interface for storage
 interface StoredUser {
@@ -1368,7 +1369,6 @@ async function sendOCPlanningUpdateToTelegram(
 // === AUTOMATISCHE TELEGRAM-UPDATES OP VASTE TIJDSTIPPEN ===
 // De tijden worden altijd geïnterpreteerd volgens de Belgische tijdzone.
 const OC_PLANNING_DAILY_UPDATE_TIMES = new Set(['04:50', '12:30', '21:00']);
-const OC_PLANNING_TIME_ZONE = 'Europe/Brussels';
 let ocPlanningScheduleStarted = false;
 let lastOCPlanningScheduledRunKey: string | null = null;
 let scheduledOCPlanningSendInProgress = false;
