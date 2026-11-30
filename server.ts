@@ -78,7 +78,8 @@ interface KoerDienstRecord {
 }
 
 interface TelegramWasbusConversation {
-  step: 'date' | 'bus';
+  kind?: 'wasbus' | 'extra';
+  step: 'date' | 'bus' | 'extra-text';
   date?: string;
   buses: string[];
   updatedAt: string;
@@ -1026,13 +1027,53 @@ async function handleTelegramConversation(chatId: number, text: string, userName
       date = String(parsed.year) + '-' + String(parsed.month).padStart(2, '0') + '-' + String(parsed.day).padStart(2, '0');
     }
     conversation.date = date;
-    conversation.step = 'bus';
-    conversation.buses = [];
     conversation.userName = userName || conversation.userName;
     conversation.updatedAt = new Date().toISOString();
+    const parts = date.split('-').map(Number);
+    const readableDate = escapeTelegramHtml(telegramDateLabel(parts[0], parts[1], parts[2]));
+
+    if (conversation.kind === 'extra') {
+      conversation.step = 'extra-text';
+      saveDatabase(db);
+      await sendTelegramReply(chatId, '📅 Prima! Voor <b>' + readableDate + '</b>.\n\nTyp nu de extra opdracht die ik aan de Koerdienst-fiche moet toevoegen.');
+      return true;
+    }
+
+    conversation.kind = 'wasbus';
+    conversation.step = 'bus';
+    conversation.buses = [];
+    saveDatabase(db);
+    await sendTelegramReply(chatId, '📅 Prima! Wasbussen voor <b>' + readableDate + '</b>.\n\nGeef nu het busnummer voor loop <b>15.51</b>. (4 cijfers, of <code>/</code> als er geen bus is.)');
+    return true;
+  }
+
+  if (conversation.step === 'extra-text') {
+    if (!answer || answer.length > 500) {
+      await sendTelegramReply(chatId, '❗ Geef een opdracht in van maximaal 500 tekens.');
+      return true;
+    }
+    const date = conversation.date!;
+    db.koerDienstRecords = db.koerDienstRecords || [];
+    const existingIndex = db.koerDienstRecords.findIndex(item => item.date === date);
+    const previous = existingIndex >= 0 ? db.koerDienstRecords[existingIndex] : null;
+    const record: KoerDienstRecord = {
+      date,
+      wasbussen: previous?.wasbussen || '',
+      extra: [...(previous?.extra || []), { id: 'telegram-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8), text: answer }],
+      updatedAt: new Date().toISOString(),
+      updatedBy: conversation.userName || userName || 'Telegram',
+    };
+    if (existingIndex >= 0) db.koerDienstRecords[existingIndex] = record;
+    else db.koerDienstRecords.push(record);
+    delete conversations[String(chatId)];
+    db.telegramWasbusConversations = conversations;
     saveDatabase(db);
     const parts = date.split('-').map(Number);
-    await sendTelegramReply(chatId, '📅 Prima! Wasbussen voor <b>' + escapeTelegramHtml(telegramDateLabel(parts[0], parts[1], parts[2])) + '</b>.\n\nGeef nu het busnummer voor loop <b>15.51</b>. (4 cijfers, of <code>/</code> als er geen bus is.)');
+    await sendTelegramReply(chatId,
+      '✅ <b>Extra opdracht toegevoegd!</b>\n📅 ' + escapeTelegramHtml(telegramDateLabel(parts[0], parts[1], parts[2])) +
+      '\n\n📝 ' + escapeTelegramHtml(answer) +
+      '\n\nDe opdracht staat nu bij EXTRA op de <a href="https://koerwerking.capturedcode.com/koerdienst">Koerdienst-pagina</a>.'
+    );
     return true;
   }
 
@@ -1081,6 +1122,7 @@ async function handleTelegramPlanningCommand(chatId: number, command: string, ar
     await sendTelegramReply(chatId,
       '🤖 <b>Koerwerking Planning</b>\n\n' +
       '<b>/wasbus</b> start het invoeren van de wasbussen voor vandaag, morgen of een datum.\n' +
+      '<b>/extra</b> voegt een manuele extra opdracht toe aan de Koerdienst-fiche.\n' +
       '<b>/koerke</b> stuurt de Koerdienst-PDF van vandaag; geef optioneel een datum mee.\n\n' +
       '<b>/final</b> gevolgd door een datum: definitieve teamplanning\n' +
       'Voorbeeld: <code>/final 30-11-2026</code>\n\n' +
@@ -1093,9 +1135,23 @@ async function handleTelegramPlanningCommand(chatId: number, command: string, ar
 
   if (command === 'wasbus') {
     db.telegramWasbusConversations = db.telegramWasbusConversations || {};
-    db.telegramWasbusConversations[String(chatId)] = { step: 'date', buses: [], updatedAt: new Date().toISOString(), userName: 'Telegram' };
+    db.telegramWasbusConversations[String(chatId)] = { kind: 'wasbus', step: 'date', buses: [], updatedAt: new Date().toISOString(), userName: telegramUserName };
     saveDatabase(db);
     await sendTelegramReply(chatId, '🧺 <b>WASBUSSEN INVOEREN</b>\n\nVoor welke dag is de wasbusplanning?\n\nAntwoord met <b>vandaag</b>, <b>morgen</b> of geef zelf een datum in, bijvoorbeeld <code>01-12-2026</code>.');
+    return;
+  }
+
+  if (command === 'extra') {
+    db.telegramWasbusConversations = db.telegramWasbusConversations || {};
+    db.telegramWasbusConversations[String(chatId)] = {
+      kind: 'extra', step: 'date', buses: [], updatedAt: new Date().toISOString(), userName: telegramUserName,
+    };
+    saveDatabase(db);
+    await sendTelegramReply(chatId,
+      '📝 <b>EXTRA OPDRACHT TOEVOEGEN</b>\n\n' +
+      'Voor wanneer moet de opdracht op de Koerdienst-fiche komen?\n\n' +
+      'Antwoord met <b>vandaag</b>, <b>morgen</b> of geef zelf een datum in, bijvoorbeeld <code>01-12-2026</code>.'
+    );
     return;
   }
 
