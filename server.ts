@@ -799,7 +799,8 @@ function telegramDateLabel(year: number, month: number, day: number): string {
 }
 
 function extractOCParkNumbers(html: string): string[] {
-  // Alleen P20 t/m P12 (P15 en andere niet-vermelde posities worden genegeerd).
+  // Alleen de cijfers direct na de P-regelkop. Namen, verklaringen en latere
+  // getallen in de omschrijving (zoals opleidingscodes) worden bewust genegeerd.
   const wanted = [20, 19, 18, 17, 16, 14, 13, 12];
   const paragraphs = html.match(/<p\b[^>]*>[\s\S]*?<\/p>/gi) || [];
   const values = new Map<number, string>();
@@ -809,9 +810,8 @@ function extractOCParkNumbers(html: string): string[] {
     const position = Number(heading[1]);
     const text = htmlToTelegramText(paragraph);
     const afterLabel = text.replace(/^\s*P\s*\d+\s*:\s*/i, '').trim();
-    // Alleen cijfers uit de inhoud, geen namen, labels of omschrijvingen.
-    const numbers = afterLabel.match(/\d+/g) || [];
-    if (numbers.length) values.set(position, numbers.join(', '));
+    const firstValue = afterLabel.match(/^\s*(\d+(?:\s*[,/+&-]\s*\d+)*)/);
+    if (firstValue) values.set(position, firstValue[1].replace(/\s+/g, ''));
   }
   return wanted.map(position => {
     const value = values.get(position);
