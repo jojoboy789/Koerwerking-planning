@@ -835,9 +835,16 @@ async function handleTelegramPlanningCommand(chatId: number, command: string, ar
       return;
     }
     const positions = extractOCParkNumbers(target.html);
+    const transportText = extractTransportDoorKoerText(target.html).trim();
+    // Een lege sectie of uitsluitend "/" betekent dat er geen opdrachten zijn.
+    const transportContent = !transportText || /^\\/+$/u.test(transportText)
+      ? 'geen opdrachten'
+      : escapeTelegramHtml(transportText);
+
     await sendTelegramReply(chatId,
       `🚌 <b>OC PLANNING</b>\n📅 ${escapeTelegramHtml(dateLabel)}\n━━━━━━━━━━━━━━━━\n\n` +
-      positions.join('\n')
+      positions.join('\n') +
+      `\n\n<b>Transport door Koer:</b>\n${transportContent}`
     );
   } catch (error) {
     console.error('Telegram OC-commando mislukt:', error);
