@@ -737,36 +737,63 @@ async function handleTelegramPlanningCommand(chatId: number, command: string, ar
   const dateLabel = telegramDateLabel(year, month, day);
 
   if (command === 'final') {
-    const activeUsers = db.users.filter(user => {
-      if (!user.isActive) return false;
-      const role = (user.role || '').trim().toLowerCase();
-      return role !== 'planning' && role !== 'planner';
-    });
-    const assignments = activeUsers.map(user => {
-      const planning = db.plannings.find(item => item.userId === user.id && item.year === year && item.month === month);
-      const shift = planning?.finalDays?.[day];
-      return { name: user.name, shift: typeof shift === 'string' ? shift.trim() : '' };
-    }).filter(item => item.shift && item.shift !== 'X');
+    // De Final Planning-pagina (/FL-planning) gebruikt de definitieve maanddata
+    // uit db.plannings.finalDays. Neem uitsluitend teamleden mee waarvan de
+    // maandplanning effectief als definitief is afgesloten.
+    const finalizedAssignments = db.users
+      .filter(user => {
+        if (!user.isActive) return false;
+        const role = (user.role || '').trim().toLowerCase();
+        return role !== 'planning' && role !== 'planner';
+      })
+      .map(user => {
+        const planning = db.plannings.find(item =>
+          item.userId === user.id && item.year === year && item.month === month
+        );
+        const finalDays = planning?.finalDays || {};
+        const hasFinalDay = Object.prototype.hasOwnProperty.call(finalDays, day);
+        if (!planning?.isFinal && !hasFinalDay) return null;
+        const shift = typeof finalDays[day] === 'string' ? finalDays[day].trim() : '';
+        return { name: user.name, shift };
+      })
+      .filter((item): item is { name: string; shift: string } => item !== null);
 
-    const isFinal = activeUsers.length > 0 && activeUsers.every(user => {
-      const planning = db.plannings.find(item => item.userId === user.id && item.year === year && item.month === month);
-      return Boolean(planning?.isFinal || Object.prototype.hasOwnProperty.call(planning?.finalDays || {}, day));
-    });
-
-    if (!isFinal) {
-      await sendTelegramReply(chatId, `⚠️ Voor <b>${escapeTelegramHtml(dateLabel)}</b> is geen volledig definitieve planning beschikbaar.`);
+    if (finalizedAssignments.length === 0) {
+      await sendTelegramReply(chatId,
+        `⚠️ Voor <b>${escapeTelegramHtml(dateLabel)}</b> staat geen definitieve teamplanning in <a href="https://koerwerking.capturedcode.com/FL-planning">Final Planning</a>.`
+      );
       return;
     }
-    const labels: Record<string, string> = { V: 'Vroeg', D: 'Dag', L: 'Laat', R: 'Rust', X: 'Niet ingepland' };
-    const grouped = ['V', 'D', 'L', 'R'].map(code => ({
-      code, names: assignments.filter(item => item.shift === code).map(item => item.name),
+
+    const labels: Record<string, string> = {
+      V: 'Vroeg', D: 'Dag', L: 'Laat', R: 'Rust', X: 'Vrij',
+    };
+    const grouped = ['V', 'D', 'L', 'R', 'X'].map(code => ({
+      code,
+      names: finalizedAssignments.filter(item => item.shift.toUpperCase() === code).map(item => item.name),
     })).filter(group => group.names.length);
-    const lines = grouped.map(group => `<b>${labels[group.code]}:</b>\n${group.names.map(name => '• ' + escapeTelegramHtml(name)).join('\n')}`);
-    const unknown = assignments.filter(item => !['V','D','L','R','X'].includes(item.shift));
-    if (unknown.length) lines.push('<b>Andere codes:</b>\n' + unknown.map(item => `• ${escapeTelegramHtml(item.name)}: ${escapeTelegramHtml(item.shift)}`).join('\n'));
+    const unknown = finalizedAssignments.filter(item =>
+      item.shift && !['V', 'D', 'L', 'R', 'X'].includes(item.shift.toUpperCase())
+    );
+    const missing = finalizedAssignments.filter(item => !item.shift);
+
+    const lines = grouped.map(group =>
+      `<b>${labels[group.code]}:</b>\n${group.names.map(name => '• ' + escapeTelegramHtml(name)).join('\n')}`
+    );
+    if (unknown.length) {
+      lines.push('<b>Andere codes:</b>\n' + unknown.map(item =>
+        `• ${escapeTelegramHtml(item.name)}: ${escapeTelegramHtml(item.shift)}`
+      ).join('\n'));
+    }
+    if (missing.length) {
+      lines.push('<b>Nog geen dienstcode:</b>\n' + missing.map(item =>
+        '• ' + escapeTelegramHtml(item.name)
+      ).join('\n'));
+    }
+
     await sendTelegramReply(chatId,
-      `📋 <b>DEFINITIEVE TEAMPLANNING</b>\n📅 ${escapeTelegramHtml(dateLabel)}\n━━━━━━━━━━━━━━━━\n\n` +
-      (lines.length ? lines.join('\n\n') : 'Geen ingeplande medewerkers voor deze datum.')
+      `📋 <b>DEFINITIEVE TEAMPLANNING</b>\n📅 ${escapeTelegramHtml(dateLabel)}\n<a href="https://koerwerking.capturedcode.com/FL-planning">Open Final Planning</a>\n━━━━━━━━━━━━━━━━\n\n` +
+      (lines.length ? lines.join('\n\n') : 'Geen diensten geregistreerd voor deze datum.')
     );
     return;
   }
