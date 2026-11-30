@@ -837,7 +837,7 @@ async function handleTelegramPlanningCommand(chatId: number, command: string, ar
     const positions = extractOCParkNumbers(target.html);
     const transportText = extractTransportDoorKoerText(target.html).trim();
     // Een lege sectie of uitsluitend "/" betekent dat er geen opdrachten zijn.
-    const transportContent = !transportText || /^\\/+$/u.test(transportText)
+    const transportContent = !transportText || /^\/+$/u.test(transportText)
       ? 'geen opdrachten'
       : escapeTelegramHtml(transportText);
 
