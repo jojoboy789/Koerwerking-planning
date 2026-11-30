@@ -763,6 +763,203 @@ async function startServer() {
     });
   });
 
+
+// === TELEGRAM COMMAND WEBHOOK ===
+// Telegram gebruikt deze webhook voor /final en /oc. Elke update wordt afzonderlijk
+// beantwoord in de chat die het commando verstuurde.
+function parseTelegramCommand(text: string): { command: string; args: string } {
+  const match = text.trim().match(/^\/(\w+)(?:@[\w]+)?(?:\s+([\s\S]*))?$/);
+  return match
+    ? { command: match[1].toLowerCase(), args: (match[2] || '').trim() }
+    : { command: '', args: '' };
+}
+
+function parseTelegramDate(input: string): { year: number; month: number; day: number } | null {
+  const value = input.trim();
+  let year: number, month: number, day: number;
+  let match = value.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (match) {
+    [, year, month, day] = match.map(Number) as [number, number, number, number];
+  } else {
+    match = value.match(/^(\d{1,2})[./-](\d{1,2})(?:[./-](\d{4}))?$/);
+    if (!match) return null;
+    day = Number(match[1]);
+    month = Number(match[2]);
+    year = match[3] ? Number(match[3]) : Number(new Intl.DateTimeFormat('en-CA', { timeZone: OC_PLANNING_TIME_ZONE, year: 'numeric' }).format(new Date()));
+  }
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return null;
+  return { year, month, day };
+}
+
+function telegramDateLabel(year: number, month: number, day: number): string {
+  return new Intl.DateTimeFormat('nl-BE', {
+    timeZone: OC_PLANNING_TIME_ZONE, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+  }).format(new Date(Date.UTC(year, month - 1, day, 12)));
+}
+
+function extractOCParkNumbers(html: string): string[] {
+  // Alleen P20 t/m P12 (P15 en andere niet-vermelde posities worden genegeerd).
+  const wanted = [20, 19, 18, 17, 16, 14, 13, 12];
+  const paragraphs = html.match(/<p\b[^>]*>[\s\S]*?<\/p>/gi) || [];
+  const values = new Map<number, string>();
+  for (const paragraph of paragraphs) {
+    const heading = paragraph.match(/>\s*P\s*(20|19|18|17|16|14|13|12)\s*:/i);
+    if (!heading) continue;
+    const position = Number(heading[1]);
+    const text = htmlToTelegramText(paragraph);
+    const afterLabel = text.replace(/^\s*P\s*\d+\s*:\s*/i, '').trim();
+    // Alleen cijfers uit de inhoud, geen namen, labels of omschrijvingen.
+    const numbers = afterLabel.match(/\d+/g) || [];
+    if (numbers.length) values.set(position, numbers.join(', '));
+  }
+  return wanted.map(position => {
+    const value = values.get(position);
+    return `<b>P${position}:</b> ${value ? escapeTelegramHtml(value) : '—'}`;
+  });
+}
+
+async function sendTelegramReply(chatId: number, text: string): Promise<void> {
+  const botToken = process.env.TELEGRAM_BOT_TOKEN;
+  if (!botToken) throw new Error('TELEGRAM_BOT_TOKEN ontbreekt.');
+  const response = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: true }),
+    signal: AbortSignal.timeout(15000),
+  });
+  const result = await response.json() as { ok?: boolean; description?: string };
+  if (!response.ok || result.ok !== true) throw new Error(result.description || `Telegram HTTP ${response.status}`);
+}
+
+async function handleTelegramPlanningCommand(chatId: number, command: string, args: string): Promise<void> {
+  if (command === 'start' || command === 'help' || command === 'hulp') {
+    await sendTelegramReply(chatId,
+      '🤖 <b>Koerwerking Planning</b>\n\n' +
+      '<b>/final</b> gevolgd door een datum: definitieve teamplanning\n' +
+      'Voorbeeld: <code>/final 30-11-2026</code>\n\n' +
+      '<b>/oc</b> gevolgd door een datum: OC-posities P20 t/m P12\n' +
+      'Voorbeeld: <code>/oc 30-11-2026</code>\n\n' +
+      'Zonder datum gebruikt de bot vandaag.'
+    );
+    return;
+  }
+
+  if (command !== 'final' && command !== 'oc') {
+    await sendTelegramReply(chatId, 'Onbekend commando. Gebruik /help voor de beschikbare commando’s.');
+    return;
+  }
+
+  const parsedDate = args ? parseTelegramDate(args) : parseTelegramDate(
+    new Intl.DateTimeFormat('en-CA', { timeZone: OC_PLANNING_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+  );
+  if (!parsedDate) {
+    await sendTelegramReply(chatId, '❗ Ongeldige datum. Gebruik bijvoorbeeld <code>/final 30-11-2026</code>.');
+    return;
+  }
+  const { year, month, day } = parsedDate;
+  const dateLabel = telegramDateLabel(year, month, day);
+
+  if (command === 'final') {
+    const activeUsers = db.users.filter(user => {
+      if (!user.isActive) return false;
+      const role = (user.role || '').trim().toLowerCase();
+      return role !== 'planning' && role !== 'planner';
+    });
+    const assignments = activeUsers.map(user => {
+      const planning = db.plannings.find(item => item.userId === user.id && item.year === year && item.month === month);
+      const shift = planning?.finalDays?.[day];
+      return { name: user.name, shift: typeof shift === 'string' ? shift.trim() : '' };
+    }).filter(item => item.shift && item.shift !== 'X');
+
+    const isFinal = assignments.length > 0 && activeUsers.every(user => {
+      const planning = db.plannings.find(item => item.userId === user.id && item.year === year && item.month === month);
+      return Boolean(planning?.isFinal || Object.prototype.hasOwnProperty.call(planning?.finalDays || {}, day));
+    });
+
+    if (!isFinal) {
+      await sendTelegramReply(chatId, `⚠️ Voor <b>${escapeTelegramHtml(dateLabel)}</b> is geen volledig definitieve planning beschikbaar.`);
+      return;
+    }
+    const labels: Record<string, string> = { V: 'Vroeg', D: 'Dag', L: 'Laat', R: 'Rust', X: 'Niet ingepland' };
+    const grouped = ['V', 'D', 'L', 'R'].map(code => ({
+      code, names: assignments.filter(item => item.shift === code).map(item => item.name),
+    })).filter(group => group.names.length);
+    const lines = grouped.map(group => `<b>${labels[group.code]}:</b>\n${group.names.map(name => '• ' + escapeTelegramHtml(name)).join('\n')}`);
+    const unknown = assignments.filter(item => !['V','D','L','R','X'].includes(item.shift));
+    if (unknown.length) lines.push('<b>Andere codes:</b>\n' + unknown.map(item => `• ${escapeTelegramHtml(item.name)}: ${escapeTelegramHtml(item.shift)}`).join('\n'));
+    await sendTelegramReply(chatId,
+      `📋 <b>DEFINITIEVE TEAMPLANNING</b>\n📅 ${escapeTelegramHtml(dateLabel)}\n━━━━━━━━━━━━━━━━\n\n` +
+      (lines.length ? lines.join('\n\n') : 'Geen ingeplande medewerkers voor deze datum.')
+    );
+    return;
+  }
+
+  try {
+    const manifest = await fetchOCPlanningManifest();
+    const daySlides = (manifest.slides || []).filter(slide => slide.dated);
+    if (!daySlides.length) {
+      await sendTelegramReply(chatId, '⚠️ Er is momenteel geen OC-dagplanning beschikbaar.');
+      return;
+    }
+    const slides = await Promise.all(daySlides.map(async slide => ({
+      ...slide, html: await fetchOCPlanningSlideHtml(slide.id),
+    })));
+    // Kies alleen een dagplanning waarvan de datum in de titel voorkomt.
+    const dateTokens = [
+      `${String(day).padStart(2, '0')}-${String(month).padStart(2, '0')}-${year}`,
+      `${day}-${String(month).padStart(2, '0')}-${year}`,
+      `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
+      `${String(day).padStart(2, '0')}/${String(month).padStart(2, '0')}/${year}`,
+    ];
+    const target = slides.find(slide => {
+      const haystack = `${slide.title} ${slide.id}`;
+      return dateTokens.some(token => haystack.includes(token));
+    });
+    if (!target) {
+      await sendTelegramReply(chatId, `⚠️ Geen OC-dagplanning gevonden voor <b>${escapeTelegramHtml(dateLabel)}</b>.\nDe OC-kiosk toont mogelijk alleen de actuele dag.`);
+      return;
+    }
+    const positions = extractOCParkNumbers(target.html);
+    await sendTelegramReply(chatId,
+      `🚌 <b>OC PLANNING</b>\n📅 ${escapeTelegramHtml(dateLabel)}\n━━━━━━━━━━━━━━━━\n\n` +
+      positions.join('\n')
+    );
+  } catch (error) {
+    console.error('Telegram OC-commando mislukt:', error);
+    await sendTelegramReply(chatId, '❌ De OC-planning kon momenteel niet worden opgehaald.');
+  }
+}
+
+// Webhook voor inkomende Telegram-updates. Beveiligd met TELEGRAM_WEBHOOK_SECRET.
+app.post('/api/telegram/webhook', async (req: Request, res: Response) => {
+  const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
+  if (!secret || req.header('X-Telegram-Bot-Api-Secret-Token') !== secret) {
+    return res.sendStatus(401);
+  }
+
+  const update = req.body as {
+    message?: { text?: string; chat?: { id?: number }; from?: { is_bot?: boolean } };
+  };
+  const message = update?.message;
+  const chatId = message?.chat?.id;
+  if (!message?.text || typeof chatId !== 'number' || message.from?.is_bot) return res.sendStatus(200);
+
+  const parsed = parseTelegramCommand(message.text);
+  if (!parsed.command) return res.sendStatus(200);
+
+  // Telegram vereist een snelle 200-ontvangstbevestiging.
+  res.sendStatus(200);
+  try {
+    await handleTelegramPlanningCommand(chatId, parsed.command, parsed.args);
+  } catch (error) {
+    console.error('Telegram-commando mislukt:', error);
+    try { await sendTelegramReply(chatId, '❌ Er ging iets mis bij het ophalen van de planning.'); } catch (sendError) {
+      console.error('Telegram-foutantwoord kon niet worden verstuurd:', sendError);
+    }
+  }
+});
+
 // === MAINTENANCE MODE ===
 
 // Publieke endpoint: bezoekers mogen de onderhoudsstatus opvragen.
