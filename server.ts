@@ -723,7 +723,7 @@ function extractOCParkNumbers(html: string): string[] {
   }
   return wanted.map(position => {
     const value = values.get(position);
-    return `<b>P${position}:</b> ${value ? escapeTelegramHtml(value) : '—'}`;
+    return `<b>🅿️ P${position}:</b> ${value ? escapeTelegramHtml(value) : '—'}`;
   });
 }
 
@@ -877,8 +877,8 @@ async function handleTelegramPlanningCommand(chatId: number, command: string, ar
     await sendTelegramReply(chatId,
       `🚌 <b>OC PLANNING</b>\n📅 ${escapeTelegramHtml(dateLabel)}\n━━━━━━━━━━━━━━━━\n\n` +
       positions.join('\n') +
-      `\n\n<b>Trolleyloods:</b> ${trolleyloodsText ? escapeTelegramHtml(trolleyloodsText) : '—'}` +
-      `\n\n<b>Transport door Koer:</b>\n${transportContent}`
+      `\n\n<b>🚎 Trolleyloods:</b> ${trolleyloodsText ? escapeTelegramHtml(trolleyloodsText) : '—'}` +
+      `\n\n<b>🚍 Transport door Koer:</b>\n${transportContent}`
     );
   } catch (error) {
     console.error('Telegram OC-commando mislukt:', error);
