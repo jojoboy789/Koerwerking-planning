@@ -808,8 +808,7 @@ async function createKoerdienstPdf(date: string, creatorName: string): Promise<B
       slide, html: await fetchOCPlanningSlideHtml(slide.id),
     })));
     const selected = candidates.find(({ slide, html }) => (
-      (slide.title || '').includes(dayMonth) ||
-      new RegExp('\\\\b' + dayMonth.replace('/', '\\\\/') + '\\\\b').test(html)
+      (slide.title || '').includes(dayMonth) || html.includes(dayMonth)
     ));
     if (selected) {
       const html = selected.html;
