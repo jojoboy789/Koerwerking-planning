@@ -824,6 +824,32 @@ async function createKoerdienstPdf(date: string, creatorName: string): Promise<B
     y += 6;
   };
 
+  // Neem de OC-informatie van dezelfde datum mee in de Koerdienst-PDF.
+  try {
+    const manifest = await fetchOCPlanningManifest();
+    const daySlides = await Promise.all((manifest.slides || []).filter(slide => slide.dated).map(async slide => ({
+      ...slide, html: await fetchOCPlanningSlideHtml(slide.id),
+    })));
+    const dd = String(day).padStart(2, '0');
+    const mm = String(month).padStart(2, '0');
+    const tokens = [dd + '/' + mm, day + '/' + mm, dd + '-' + mm, day + '-' + mm, dd + '-' + mm + '-' + year, year + '-' + mm + '-' + dd];
+    const slide = daySlides.find(item => tokens.some(token => (item.title + ' ' + item.id).includes(token)));
+    if (slide) {
+      section('OC PLANNING');
+      extractOCParkNumbers(slide.html).forEach(position => {
+        const plain = position.replace(/<[^>]+>/g, '').replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&');
+        const match = plain.match(/^(🅿️\s*)?(P\d+):\s*(.*)$/);
+        if (match) row(match[2], match[3]);
+      });
+      const trolley = extractTrolleyloodsText(slide.html);
+      row('Trolleyloods', trolley || '—');
+      const transport = extractTransportDoorKoerText(slide.html);
+      row('Transport', transport && !/^\/+$/u.test(transport) ? transport : 'Geen opdrachten');
+    }
+  } catch (error) {
+    console.warn('OC-informatie kon niet in de Telegram-Koerdienst-PDF worden opgenomen:', error);
+  }
+
   section('WASBUSSEN');
   const washRows = [
     { loop: '15.51', binnen: '9:38', buiten: '14:39' },
