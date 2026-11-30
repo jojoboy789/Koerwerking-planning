@@ -639,6 +639,24 @@ function htmlToTelegramText(html: string): string {
     .trim();
 }
 
+function extractTransportDoorKoerText(html: string): string {
+  // Zoek uitsluitend de HTML-paragraaf waarin de sectiekop staat.
+  // Zo komen andere opdrachten, mededelingen en dagplanning niet in Telegram terecht.
+  const paragraphs = html.match(/<p\b[^>]*>[\s\S]*?<\/p>/gi) || [];
+
+  const matchingParagraphs = paragraphs
+    .filter(paragraph => /Transport\s+door\s+Koer\s*:/i.test(htmlToTelegramText(paragraph)))
+    .map(paragraph => {
+      const text = htmlToTelegramText(paragraph);
+      return text
+        .replace(/^.*?Transport\s+door\s+Koer\s*:\s*/i, '')
+        .trim();
+    })
+    .filter(Boolean);
+
+  return matchingParagraphs.join('\n');
+}
+
 function parseTelegramCommand(text: string): { command: string; args: string } {
   const match = text.trim().match(/^\/(\w+)(?:@[\w]+)?(?:\s+([\s\S]*))?$/);
   return match
@@ -1349,23 +1367,6 @@ async function createOCPlanningPdfDownloadUrl(
 }
 
 
-function extractTransportDoorKoerText(html: string): string {
-  // Zoek uitsluitend de HTML-paragraaf waarin de sectiekop staat.
-  // Zo komen andere opdrachten, mededelingen en dagplanning niet in Telegram terecht.
-  const paragraphs = html.match(/<p\b[^>]*>[\s\S]*?<\/p>/gi) || [];
-
-  const matchingParagraphs = paragraphs
-    .filter(paragraph => /Transport\s+door\s+Koer\s*:/i.test(htmlToTelegramText(paragraph)))
-    .map(paragraph => {
-      const text = htmlToTelegramText(paragraph);
-      return text
-        .replace(/^.*?Transport\s+door\s+Koer\s*:\s*/i, '')
-        .trim();
-    })
-    .filter(Boolean);
-
-  return matchingParagraphs.join('\n');
-}
 
 async function sendOCPlanningUpdateToTelegram(
   slides: Array<OCPlanningSlide & { html: string }>
