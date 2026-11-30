@@ -713,24 +713,27 @@ function telegramDateLabel(year: number, month: number, day: number): string {
 }
 
 function extractOCParkNumbers(html: string): string[] {
-  // Alleen de cijfers direct na de P-regelkop. Namen, verklaringen en latere
-  // getallen in de omschrijving (zoals opleidingscodes) worden bewust genegeerd.
+  // Zet eerst de volledige slide om naar tekstregels. De OC-slide gebruikt
+  // niet voor elke positie dezelfde HTML-opbouw (bv. P14 kan geneste spans hebben).
+  // Daarom zoeken we niet langer naar een P-regel direct na een HTML-tag.
   const wanted = [20, 19, 18, 17, 16, 14, 13, 12];
-  const paragraphs = html.match(/<p\b[^>]*>[\s\S]*?<\/p>/gi) || [];
+  const lines = htmlToTelegramText(html).split(/\r?\n/);
   const values = new Map<number, string>();
-  for (const paragraph of paragraphs) {
-    const heading = paragraph.match(/>\s*P\s*(20|19|18|17|16|14|13|12)\s*:/i);
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    const heading = line.match(/^(?:🅿️\s*)?P\s*(20|19|18|17|16|14|13|12)\s*:\s*(.*)$/i);
     if (!heading) continue;
+
     const position = Number(heading[1]);
-    const text = htmlToTelegramText(paragraph);
-    const afterLabel = text.replace(/^\s*P\s*\d+\s*:\s*/i, '').trim();
-    // Namen/labels mogen vóór het voertuig- of positienummer staan.
-    // Cijfers tussen [ ... ] zijn toelichting (bv. opleidings- of km-codes)
-    // en worden bewust niet als positie meegenomen.
+    const afterLabel = heading[2].trim();
+    // Informatie tussen [ ... ] is toelichting en mag niet als busnummer
+    // worden gelezen. Alle nummers buiten die haakjes blijven behouden.
     const operationalText = afterLabel.replace(/\[[^\]]*\]/g, ' ');
     const numbers = operationalText.match(/\d+/g) || [];
     if (numbers.length) values.set(position, numbers.join(' + '));
   }
+
   return wanted.map(position => {
     const value = values.get(position);
     return `<b>🅿️ P${position}:</b> ${value ? escapeTelegramHtml(value) : '—'}`;
