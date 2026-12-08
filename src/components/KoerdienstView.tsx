@@ -19,6 +19,23 @@ type KoerDienstRecord = {
 type PutAssignment = { put: string; bus: string; description: string };
 type TransportTask = { bus: string; description: string; glazing: boolean; keuring: boolean; extra: boolean };
 
+const DEFAULT_WASH_ROWS = [
+  { loop: '15.51', binnen: '9:38', buiten: '14:39' },
+  { loop: '17.06', binnen: '9:46', buiten: '15:22' },
+  { loop: '18.28', binnen: '9:58', buiten: '14:06' },
+];
+const getWashRows = (record: KoerDienstRecord) => {
+  try {
+    const parsed = JSON.parse(record.wasbussen || '{}');
+    if (Array.isArray(parsed.times)) return DEFAULT_WASH_ROWS.map((fallback, index) => ({
+      loop: typeof parsed.times[index]?.loop === 'string' ? parsed.times[index].loop : fallback.loop,
+      binnen: typeof parsed.times[index]?.binnen === 'string' ? parsed.times[index].binnen : fallback.binnen,
+      buiten: typeof parsed.times[index]?.buiten === 'string' ? parsed.times[index].buiten : fallback.buiten,
+    }));
+  } catch { /* Bestaande records bevatten enkel busnummers. */ }
+  return DEFAULT_WASH_ROWS.map(row => ({ ...row }));
+};
+
 const localDateValue = () => {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -178,6 +195,22 @@ export const KoerdienstView: React.FC = () => {
   const keuringTasks = transportTasks.filter((task) => task.keuring);
   const automaticExtraTasks = transportTasks.filter((task) => task.extra);
 
+  const updateWashTime = (index: number, field: 'loop' | 'binnen' | 'buiten', value: string) => {
+    setRecord(current => {
+      let buses = ['', '', ''];
+      let times = getWashRows(current);
+      try {
+        const parsed = JSON.parse(current.wasbussen || '{}');
+        if (Array.isArray(parsed.buses)) buses = [...parsed.buses, '', '', ''].slice(0, 3);
+        else if (typeof parsed.bus === 'string') buses[0] = parsed.bus;
+      } catch {
+        if (current.wasbussen && !current.wasbussen.startsWith('{')) buses[0] = current.wasbussen;
+      }
+      times[index] = { ...times[index], [field]: value };
+      return { ...current, wasbussen: JSON.stringify({ buses, times }) };
+    });
+  };
+
   const addExtra = () => {
     const text = newExtra.trim();
     if (!text) return;
@@ -324,11 +357,7 @@ export const KoerdienstView: React.FC = () => {
 
     leftY += 1;
     leftY = section(leftX, leftY, colWidth, 'WASBUSSEN');
-    const washRows = [
-      { loop: '15.51', binnen: '9:38', buiten: '14:39' },
-      { loop: '17.06', binnen: '9:46', buiten: '15:22' },
-      { loop: '18.28', binnen: '9:58', buiten: '14:06' },
-    ];
+    const washRows = getWashRows(record);
     let washBuses: string[] = ['', '', ''];
     try {
       const parsed = JSON.parse(record.wasbussen || '{}');
@@ -468,13 +497,9 @@ export const KoerdienstView: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {[
-                    { loop: '15.51', binnen: '9:38', buiten: '14:39' },
-                    { loop: '17.06', binnen: '9:46', buiten: '15:22' },
-                    { loop: '18.28', binnen: '9:58', buiten: '14:06' },
-                  ].map((row, index) => (
+                  {getWashRows(record).map((row, index) => (
                     <tr key={row.loop} className={index % 2 === 0 ? 'bg-white' : 'bg-slate-50/80'}>
-                      <td className="whitespace-nowrap px-4 py-3.5 font-extrabold text-[#17202b]">{row.loop}</td>
+                      <td className="px-4 py-3.5"><input type="text" value={row.loop} onChange={(event) => updateWashTime(index, 'loop', event.target.value)} aria-label={`Loop tijd ${index + 1}`} className="w-24 rounded-lg border border-slate-200 bg-white px-2 py-2 font-extrabold text-[#17202b] outline-none focus:border-[#17202b] focus:ring-2 focus:ring-[#ffdc00]/60" /></td>
                       <td className="px-4 py-3.5">
                         <input
                           value={(() => {
@@ -507,14 +532,14 @@ export const KoerdienstView: React.FC = () => {
                           className="w-full max-w-48 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-semibold text-slate-800 outline-none transition focus:border-[#17202b] focus:bg-white focus:ring-2 focus:ring-[#ffdc00]/60"
                         />
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3.5 font-semibold text-slate-700">{row.binnen}</td>
-                      <td className="whitespace-nowrap px-4 py-3.5 font-semibold text-slate-700">{row.buiten}</td>
+                      <td className="px-4 py-3.5"><input type="text" value={row.binnen} onChange={(event) => updateWashTime(index, 'binnen', event.target.value)} aria-label={`Binnen tijd ${index + 1}`} className="w-24 rounded-lg border border-slate-200 bg-white px-2 py-2 font-semibold text-slate-700 outline-none focus:border-[#17202b] focus:ring-2 focus:ring-[#ffdc00]/60" /></td>
+                      <td className="px-4 py-3.5"><input type="text" value={row.buiten} onChange={(event) => updateWashTime(index, 'buiten', event.target.value)} aria-label={`Buiten tijd ${index + 1}`} className="w-24 rounded-lg border border-slate-200 bg-white px-2 py-2 font-semibold text-slate-700 outline-none focus:border-[#17202b] focus:ring-2 focus:ring-[#ffdc00]/60" /></td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-            <p className="mt-2 text-xs text-slate-500">Vul bij elke loop afzonderlijk het busnummer in. De drie busnummers mogen verschillend zijn.</p>
+            <p className="mt-2 text-xs text-slate-500">Je kunt de loop-, binnen- en buitentijden per regel aanpassen. Niet gewijzigde tijden behouden hun bestaande standaardwaarde.</p>
           </Card>
 
           <Card title="EXTRA" subtitle="Automatische testritten uit Transport door Koer en manuele aanvullingen" icon={Plus} accent="bg-violet-100">
