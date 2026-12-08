@@ -20,39 +20,18 @@ export const LoginPage: React.FC = () => {
   // Onderhoudsstatus
   const [maintenanceActive, setMaintenanceActive] = useState(false);
 
-  // Loginvelden
-  const [accessCode, setAccessCode] = useState('');
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [showForgotModal, setShowForgotModal] = useState(false);
-  const [showPassword, setShowPassword] = useState(false);
-
-  // Aftelklok naar Pakjesavond (5 december om 18:00, Belgische lokale tijd).
-  const [pakjesavondCountdown, setPakjesavondCountdown] = useState({
-    days: 0,
-    hours: 0,
-    minutes: 0,
-    seconds: 0,
-  });
+  // Aftellen tot Nieuwjaar 2027 (lokale tijd van het toestel)
+  const [countdown, setCountdown] = useState({ days: 0, hours: 0, minutes: 0, seconds: 0 });
 
   useEffect(() => {
     const updateCountdown = () => {
-      const now = new Date();
-      let target = new Date(now.getFullYear(), 11, 5, 18, 0, 0);
-
-      // Is Pakjesavond van dit jaar voorbij, tel dan af naar volgend jaar.
-      if (now.getTime() >= target.getTime()) {
-        target = new Date(now.getFullYear() + 1, 11, 5, 18, 0, 0);
-      }
-
-      const remaining = Math.max(0, target.getTime() - now.getTime());
-      const totalSeconds = Math.floor(remaining / 1000);
-
-      setPakjesavondCountdown({
-        days: Math.floor(totalSeconds / 86400),
-        hours: Math.floor((totalSeconds % 86400) / 3600),
-        minutes: Math.floor((totalSeconds % 3600) / 60),
-        seconds: totalSeconds % 60,
+      const target = new Date(2027, 0, 1, 0, 0, 0).getTime();
+      const remaining = Math.max(0, target - Date.now());
+      setCountdown({
+        days: Math.floor(remaining / 86400000),
+        hours: Math.floor((remaining % 86400000) / 3600000),
+        minutes: Math.floor((remaining % 3600000) / 60000),
+        seconds: Math.floor((remaining % 60000) / 1000),
       });
     };
 
@@ -60,6 +39,13 @@ export const LoginPage: React.FC = () => {
     const interval = window.setInterval(updateCountdown, 1000);
     return () => window.clearInterval(interval);
   }, []);
+
+  // Loginvelden
+  const [accessCode, setAccessCode] = useState('');
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showForgotModal, setShowForgotModal] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   // Houd de loginpagina vast op het scherm en voorkom scrollen van document/body.
   useEffect(() => {
@@ -143,12 +129,12 @@ export const LoginPage: React.FC = () => {
   };
 
   return (
-    <div className="login-viewport fixed inset-0 flex h-screen h-[100dvh] min-h-0 flex-col items-center justify-center overflow-hidden bg-[#101a31] px-3 py-2 font-sans text-slate-900 sm:px-5 sm:py-3">
+    <div className="login-viewport fixed inset-0 flex h-screen h-[100dvh] min-h-0 flex-col items-center justify-center overflow-hidden bg-[#17202b] px-3 py-2 font-sans text-slate-900 sm:px-5 sm:py-3">
 
       <style>{`
         html, body, #root {
           min-height: 0;
-          background: #101a31;
+          background: #17202b;
         }
         html, body {
           width: 100%;
@@ -159,83 +145,75 @@ export const LoginPage: React.FC = () => {
         }
         #root { height: 100%; overflow: hidden; }
         .login-viewport {
-          position: fixed; inset: 0; width: 100%; height: 100vh; height: 100dvh;
-          min-height: 0; overflow: hidden; isolation: isolate;
-          background:
-            radial-gradient(ellipse at 50% 105%, rgba(34, 73, 130, .55), transparent 58%),
-            radial-gradient(ellipse at 10% 15%, rgba(158, 37, 54, .34), transparent 42%),
-            radial-gradient(ellipse at 92% 20%, rgba(244, 183, 72, .20), transparent 38%),
-            linear-gradient(145deg, #050b1a 0%, #0b1831 48%, #172544 72%, #071020 100%);
-        }
-        .login-brand { position: relative; }
-        .login-logo {
-          position: relative; overflow: hidden;
-          border: 1px solid rgba(255, 239, 178, .9);
-          background: linear-gradient(145deg, #fff0a8 0%, #e8ad35 48%, #a96713 100%);
-          box-shadow: 0 8px 30px rgba(247, 183, 56, .28), inset 0 1px 0 rgba(255,255,255,.7);
-        }
-        .login-title {
-          color: #fff8e5;
-          text-shadow: 0 2px 0 rgba(110, 25, 28, .6), 0 8px 30px rgba(255, 193, 77, .18);
-          letter-spacing: -.035em;
-        }
-        .login-subtitle { color: rgba(235, 242, 255, .82); }
-        .pakjesavond-countdown {
-          position: relative;
+          position: fixed;
+          inset: 0;
+          width: 100%;
+          height: 100vh;
+          height: 100dvh;
+          min-height: 0;
+          background-color: #061a36;
+          background-image: ${maintenanceActive
+            ? "linear-gradient(180deg, rgba(3, 12, 30, .12), rgba(3, 10, 27, .30)), url('/kerst-onderhoud-background.png')"
+            : "radial-gradient(ellipse at 50% 10%, rgba(255,202,112,.12), transparent 42%), linear-gradient(180deg, rgba(3, 12, 30, .20), rgba(3, 10, 27, .52)), url('/kerst-achtergrond-2027.png')"};
+          background-repeat: no-repeat;
+          background-size: cover;
+          background-position: center center;
           overflow: hidden;
-          border: 1px solid rgba(255, 220, 140, .42);
-          background: linear-gradient(135deg, rgba(9, 20, 42, .84), rgba(51, 14, 28, .78));
-          box-shadow: 0 10px 28px rgba(0,0,0,.24), inset 0 1px 0 rgba(255,255,255,.08);
-          backdrop-filter: blur(12px);
-          -webkit-backdrop-filter: blur(12px);
-        }
-        .countdown-unit {
-          border: 1px solid rgba(255, 224, 151, .18);
-          background: linear-gradient(180deg, rgba(255,255,255,.09), rgba(255,255,255,.035));
-          box-shadow: inset 0 1px 0 rgba(255,255,255,.06);
-        }
-        .sinterklaas-banner {
-          position: relative; overflow: hidden;
-          border: 1px solid rgba(255, 220, 140, .85) !important;
-          background: linear-gradient(115deg, rgba(67, 8, 20, .96), rgba(146, 25, 38, .97) 48%, rgba(62, 9, 23, .96)) !important;
-          box-shadow: 0 12px 34px rgba(0,0,0,.32), 0 0 24px rgba(239, 177, 65, .12), inset 0 1px 0 rgba(255,255,255,.12) !important;
-        }
-        .sinterklaas-banner::before {
-          content: ""; position: absolute; inset: 0; pointer-events: none;
-          background: linear-gradient(110deg, transparent 15%, rgba(255,238,177,.16) 48%, transparent 72%);
-          transform: translateX(-100%); animation: sinterklaas-shine 7s ease-in-out infinite;
-        }
-        @keyframes sinterklaas-shine { 0%, 60%, 100% { transform: translateX(-100%); } 78% { transform: translateX(100%); } }
-        .login-card {
-          border: 1px solid rgba(255, 230, 160, .55) !important;
-          box-shadow: 0 24px 70px rgba(0,0,0,.38), 0 0 0 1px rgba(255,255,255,.08), inset 0 1px 0 rgba(255,255,255,.8) !important;
-        }
-        .login-card > div:first-child {
-          height: 5px;
-          background: linear-gradient(90deg, #8d1727, #f6c75d 28%, #fff1bb 50%, #f6c75d 72%, #8d1727) !important;
-        }
-        .login-maintenance {
-          border-color: rgba(255, 226, 142, .95) !important;
-          background: linear-gradient(135deg, #fff0b0, #eec05a 52%, #f8df92) !important;
-          box-shadow: 0 16px 40px rgba(0,0,0,.28), 0 0 24px rgba(250,196,72,.14) !important;
+          isolation: isolate;
         }
         .login-content { width: 100%; max-height: 100%; display: flex; flex-direction: column; justify-content: center; }
+        .christmas-ribbon {
+          position: relative; isolation: isolate; overflow: hidden;
+          margin: 0 auto clamp(8px, 1.5vh, 16px); width: min(100%, 440px);
+          border: 1px solid rgba(255,226,155,.92); border-radius: 22px;
+          background: linear-gradient(115deg, #5c080d 0%, #a90d19 32%, #d3222c 52%, #810b12 100%);
+          color: #fff8e8; text-align: center; padding: clamp(10px,1.7vh,17px) 14px;
+          box-shadow: 0 14px 38px rgba(0,0,0,.38), inset 0 1px 0 rgba(255,255,255,.25), 0 0 24px rgba(255,195,74,.16);
+          font-family: Georgia,serif;
+        }
+        .christmas-ribbon:before {
+          content:""; position:absolute; inset:0; z-index:-1;
+          background: linear-gradient(115deg, transparent 15%, rgba(255,255,255,.16) 42%, transparent 62%);
+          pointer-events:none;
+        }
+        .christmas-ribbon strong {
+          display:block; font-size: clamp(23px,3.6vh,36px); font-style:italic;
+          line-height:1.04; letter-spacing:-.025em;
+          text-shadow: 0 2px 0 rgba(65,0,0,.5), 0 0 18px rgba(255,223,149,.25);
+        }
+        .christmas-ribbon span {
+          display:block; font-size: clamp(13px,2vh,19px); font-style:italic;
+          margin-top:5px; color:#ffe8b0; letter-spacing:.025em;
+        }
+        .newyear-countdown {
+          color:white; text-align:center; margin-top:clamp(9px,1.6vh,17px);
+          padding: 10px 12px 9px; border:1px solid rgba(255,220,140,.38);
+          border-radius:20px; background:linear-gradient(145deg,rgba(5,15,35,.78),rgba(31,10,25,.7));
+          box-shadow:0 12px 32px rgba(0,0,0,.25),inset 0 1px 0 rgba(255,255,255,.08);
+          backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px);
+        }
+        .countdown-box {
+          min-width:clamp(54px,7vw,76px); border:1px solid rgba(255,220,150,.52);
+          border-radius:13px; background:linear-gradient(180deg,rgba(255,255,255,.12),rgba(255,255,255,.04));
+          padding:8px 9px; box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 5px 14px rgba(0,0,0,.15);
+        }
+        .countdown-number { font-size:clamp(19px,3vh,29px); font-weight:850; line-height:1.1; font-variant-numeric:tabular-nums; color:#fff5cf; text-shadow:0 0 14px rgba(255,206,96,.18); }
+        .countdown-label { font-size:10px; margin-top:4px; text-transform:uppercase; letter-spacing:.1em; color:#f5dca0; }
         .login-brand { margin-bottom: clamp(6px, 1.2vh, 14px); }
         .login-logo { width: clamp(34px, 5.5vh, 58px); height: clamp(34px, 5.5vh, 58px); margin-bottom: clamp(3px, .6vh, 8px); }
-        .login-title { font-size: clamp(20px, 3.4vh, 32px); line-height: 1.08; }
+        .login-title {
+          font-size:clamp(22px,3.8vh,36px); line-height:1.04;
+          letter-spacing:-.035em; text-shadow:0 3px 22px rgba(0,0,0,.28);
+        }
         .login-subtitle { margin-top: clamp(2px, .5vh, 7px); font-size: clamp(11px, 1.7vh, 14px); }
         .login-maintenance { margin-bottom: clamp(6px, 1vh, 12px); }
-        .login-card-body { padding: clamp(10px, 2vh, 24px) clamp(12px, 2.5vw, 28px); }
-        .login-card-intro {
-          margin-bottom: clamp(7px, 1.3vh, 16px);
-          text-align: center;
+        .login-card {
+          border:1px solid rgba(255,255,255,.72) !important;
+          background:linear-gradient(145deg,rgba(255,255,255,.99),rgba(247,244,235,.97)) !important;
+          box-shadow:0 26px 70px rgba(0,0,0,.42),0 8px 24px rgba(0,0,0,.2),inset 0 1px 0 #fff !important;
         }
-        .login-card-intro > div {
-          justify-content: center;
-        }
-        .login-card-intro h2 {
-          text-align: center;
-        }
+        .login-card-body { padding: clamp(12px, 2.2vh, 26px) clamp(14px, 2.8vw, 30px); }
+        .login-card-intro { margin-bottom: clamp(7px, 1.3vh, 16px); }
         .login-form { display: flex; flex-direction: column; gap: clamp(8px, 1.5vh, 16px); }
         .login-input { padding-top: clamp(9px, 1.6vh, 15px); padding-bottom: clamp(9px, 1.6vh, 15px); }
         .login-submit { padding-top: clamp(9px, 1.6vh, 15px); padding-bottom: clamp(9px, 1.6vh, 15px); }
@@ -275,27 +253,12 @@ export const LoginPage: React.FC = () => {
         className="pointer-events-none absolute -bottom-32 -left-24 h-80 w-80 rounded-full bg-sky-400/10 blur-3xl"
       />
 
-      {/* Premium Sinterklaas-achtergrond uit de public-map */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
-        style={{
-          backgroundImage: maintenanceActive
-            ? "url('/sintje-onderhoud.png')"
-            : "url('/sinterklaas.png')",
-          backgroundPosition: 'center center',
-          backgroundSize: 'cover',
-          backgroundRepeat: 'no-repeat',
-        }}
-      />
-      <div aria-hidden="true" className={`pointer-events-none absolute inset-0 z-0 ${maintenanceActive ? "bg-gradient-to-b from-[#061126]/25 via-[#0a1429]/25 to-[#050b18]/45" : "bg-gradient-to-b from-[#061126]/50 via-[#0a1429]/45 to-[#050b18]/70"}`} />
-
       {/* Login */}
       <main className="login-content relative z-10 w-full max-w-md">
 
         {/* Branding */}
         <div className="login-brand text-center">
-          <div className="login-logo mx-auto flex items-center justify-center rounded-2xl bg-[#ffdc00] text-[#101a31] shadow-lg shadow-black/20">
+          <div className="login-logo mx-auto flex items-center justify-center rounded-2xl border border-amber-200 bg-gradient-to-br from-[#fff1a8] via-[#ffdc00] to-[#c88a12] text-[#17202b] shadow-xl shadow-black/30 ring-4 ring-white/10">
             <BusFront className="h-8 w-8" strokeWidth={2.5} />
           </div>
 
@@ -310,76 +273,43 @@ export const LoginPage: React.FC = () => {
           <p className="login-subtitle leading-relaxed text-slate-300">
             Meld je aan om je planning te bekijken.
           </p>
+        </div>
 
-          <div className="sinterklaas-banner mx-auto mt-3 max-w-[min(92vw,440px)] rounded-[1.35rem] px-6 py-3 text-center">
-            <p className="relative z-10 font-serif text-xl font-bold italic tracking-wide text-amber-100 drop-shadow-[0_2px_8px_rgba(255,205,90,.3)] sm:text-3xl">
-              Sinterklaas
-            </p>
-            <p className="relative z-10 mt-0.5 text-[10px] font-bold tracking-[0.25em] text-amber-300 sm:text-xs">
-              ✦ 5 DECEMBER · PAKJESAVOND ✦
-            </p>
-          </div>
-
-          {/* Aftelklok naar Pakjesavond */}
-          <div
-            className="pakjesavond-countdown mx-auto mt-2.5 w-full max-w-[min(92vw,440px)] rounded-2xl px-3 py-2.5 text-center sm:mt-3 sm:px-4 sm:py-3"
-            aria-label={`Aftellen naar Pakjesavond: ${pakjesavondCountdown.days} dagen, ${pakjesavondCountdown.hours} uur, ${pakjesavondCountdown.minutes} minuten en ${pakjesavondCountdown.seconds} seconden`}
-          >
-            <p className="mb-2 text-[9px] font-extrabold uppercase tracking-[0.22em] text-amber-200/90 sm:text-[10px]">
-              🎁 Nog even tot Pakjesavond
-            </p>
-            <div className="relative z-10 grid grid-cols-4 gap-1.5 sm:gap-2">
-              {[
-                { label: 'DAGEN', value: pakjesavondCountdown.days },
-                { label: 'UREN', value: pakjesavondCountdown.hours },
-                { label: 'MIN', value: pakjesavondCountdown.minutes },
-                { label: 'SEC', value: pakjesavondCountdown.seconds },
-              ].map((unit) => (
-                <div
-                  key={unit.label}
-                  className="countdown-unit rounded-xl px-1 py-1.5 sm:py-2"
-                >
-                  <span className="block font-mono text-lg font-black leading-none tabular-nums text-white sm:text-2xl">
-                    {String(unit.value).padStart(2, '0')}
-                  </span>
-                  <span className="mt-1 block text-[8px] font-bold tracking-[0.12em] text-amber-200/80 sm:text-[9px]">
-                    {unit.label}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
+        {/* Kerstbanner */}
+        <div className="christmas-ribbon" aria-label="Prettige Kerst en Gelukkig Nieuwjaar">
+          <strong>Prettige Kerst</strong>
+          <span>&amp; Gelukkig Nieuwjaar</span>
         </div>
 
         {/* Onderhoudsmelding */}
         {maintenanceActive && (
           <div
             role="status"
-            className="login-maintenance overflow-hidden rounded-2xl border-2 border-amber-300 bg-gradient-to-br from-amber-200 via-yellow-300 to-amber-400 shadow-xl shadow-black/30"
+            className="login-maintenance overflow-hidden rounded-2xl border-2 border-[#ffdc00] bg-[#ffdc00] shadow-xl shadow-black/20"
           >
-            <div className="login-maintenance-head flex items-center gap-2 border-b border-black/10 bg-red-950/5 sm:gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-900 text-amber-200">
+            <div className="login-maintenance-head flex items-center gap-2 border-b border-black/10 bg-black/5 sm:gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#17202b] text-[#ffdc00]">
                 <AlertCircle className="h-6 w-6" strokeWidth={2.5} />
               </div>
 
               <div>
-                <p className="text-xs font-black uppercase tracking-[0.2em] text-[#101a31]/70">
+                <p className="text-xs font-black uppercase tracking-[0.2em] text-[#17202b]/70">
                   Koerwerking-planning
                 </p>
 
-                <h2 className="text-lg font-black uppercase tracking-wide text-[#101a31]">
+                <h2 className="text-lg font-black uppercase tracking-wide text-[#17202b]">
                   Update in progress
                 </h2>
               </div>
             </div>
 
             <div className="login-maintenance-copy">
-              <p className="text-sm font-bold leading-relaxed text-[#101a31]">
+              <p className="text-sm font-bold leading-relaxed text-[#17202b]">
                 Er worden momenteel updates en verbeteringen uitgevoerd aan
                 de applicatie.
               </p>
 
-              <p className="mt-1 text-xs font-medium leading-relaxed text-[#101a31]/80">
+              <p className="mt-1 text-xs font-medium leading-relaxed text-[#17202b]/80">
                 Sommige onderdelen kunnen tijdelijk wijzigen of minder goed
                 werken. Je kunt de applicatie gewoon blijven gebruiken.
               </p>
@@ -388,22 +318,22 @@ export const LoginPage: React.FC = () => {
         )}
 
         {/* Loginformulierkaart */}
-        <div className="login-card overflow-hidden rounded-[1.6rem] border border-amber-100/60 bg-white shadow-2xl shadow-black/20 sm:rounded-[2rem]">
+        <div className="login-card overflow-hidden rounded-2xl border border-white/10 bg-white shadow-2xl shadow-black/20 sm:rounded-3xl">
 
           {/* Gele accentlijn */}
-          <div className="h-1.5 w-full bg-gradient-to-r from-red-700 via-amber-300 to-red-700" />
+          <div className="h-1.5 w-full bg-gradient-to-r from-[#8b1118] via-[#f3c65d] to-[#8b1118]" />
 
           <div className="login-card-body">
-            <div className="login-card-intro">
-              <div className="mb-2 flex items-center justify-center gap-2">
-                <ShieldCheck className="h-5 w-5 text-slate-700" />
+            <div className="login-card-intro text-center">
+              <div className="mb-2 flex flex-col items-center justify-center gap-2 text-center">
+                <ShieldCheck className="h-6 w-6 text-amber-500" />
 
-                <h2 className="text-xl font-extrabold text-slate-900">
+                <h2 className="w-full text-center text-xl font-extrabold text-slate-900">
                   Welkom terug
                 </h2>
               </div>
 
-              <p className="text-sm leading-relaxed text-slate-500">
+              <p className="text-center text-sm leading-relaxed text-slate-500">
                 Gebruik je persoonlijke toegangscode om veilig in te loggen.
               </p>
             </div>
@@ -459,7 +389,7 @@ export const LoginPage: React.FC = () => {
                     className={`login-input w-full rounded-2xl border bg-slate-50 pl-12 pr-12 font-mono text-center text-lg font-bold uppercase tracking-widest text-slate-900 outline-none transition-all placeholder:font-sans placeholder:text-sm placeholder:font-medium placeholder:tracking-normal placeholder:text-slate-400 disabled:cursor-not-allowed disabled:opacity-60 ${
                       errorMessage
                         ? 'border-red-400 focus:border-red-500 focus:ring-4 focus:ring-red-100'
-                        : 'border-slate-200 focus:border-red-600 focus:bg-white focus:ring-4 focus:ring-red-100'
+                        : 'border-slate-200 focus:border-[#17202b] focus:bg-white focus:ring-4 focus:ring-yellow-100'
                     }`}
                   />
 
@@ -494,7 +424,7 @@ export const LoginPage: React.FC = () => {
                 id="login-submit-button"
                 type="submit"
                 disabled={isSubmitting}
-                className="login-submit group flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-red-700 via-red-600 to-red-800 px-6 font-extrabold text-white ring-1 ring-inset ring-amber-300 shadow-md shadow-yellow-100/50 transition-all duration-200 hover:bg-yellow-300 hover:shadow-lg focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-yellow-200 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
+                className="login-submit group flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-b from-[#e20d08] to-[#850500] px-6 font-extrabold text-white shadow-md shadow-red-900/40 transition-all duration-200 hover:brightness-110 hover:shadow-lg focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-yellow-200 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {isSubmitting ? (
                   <>
@@ -532,20 +462,24 @@ export const LoginPage: React.FC = () => {
         </div>
       </main>
 
-      {/* Buy Me a Coffee-knop, vast linksonder */}
-      <a
-        href="https://www.buymeacoffee.com/jonasapp"
-        target="_blank"
-        rel="noopener noreferrer"
-        className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-[max(1rem,env(safe-area-inset-left))] z-50 transition-transform duration-200 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ffdc00] focus-visible:ring-offset-2 focus-visible:ring-offset-[#101a31]"
-        aria-label="Trakteer Jonas op een Monster via Buy Me a Coffee"
-      >
-        <img
-          src="https://img.buymeacoffee.com/button-api/?text=Buy%20me%20a%20Monster&emoji=%F0%9F%91%BE&slug=jonasapp&button_colour=BD5FFF&font_colour=ffffff&font_family=Lato&outline_colour=000000&coffee_colour=FFDD00"
-          alt="Buy me a Monster"
-          className="h-auto w-[145px] sm:w-[175px]"
-        />
-      </a>
+      {/* Aftelklok naar Nieuwjaar */}
+      <section className="newyear-countdown relative z-10" aria-label="Aftellen naar Nieuwjaar 2027">
+        <h2 className="mb-2 text-base font-extrabold">Aftellen naar <span className="text-[#ffdc00]">2027</span></h2>
+        <div className="flex justify-center gap-2">
+          {[
+            ['Dagen', countdown.days],
+            ['Uren', countdown.hours],
+            ['Minuten', countdown.minutes],
+            ['Seconden', countdown.seconds],
+          ].map(([label, value]) => (
+            <div className="countdown-box" key={label}>
+              <div className="countdown-number">{String(value).padStart(2, '0')}</div>
+              <div className="countdown-label">{label}</div>
+            </div>
+          ))}
+        </div>
+        <p className="mt-2 text-xs text-white/80">✨ Fijne feestdagen en een veilig nieuw jaar! ✨</p>
+      </section>
 
       {/* Footer */}
       <footer className="login-footer relative z-10 shrink-0 text-center">
