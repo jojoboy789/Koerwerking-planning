@@ -781,6 +781,23 @@ async function sendTelegramDocument(chatId: number, pdfBuffer: Buffer, filename:
   if (!response.ok || result.ok !== true) throw new Error(result.description || 'Telegram kon de PDF niet versturen.');
 }
 
+const DEFAULT_WASH_ROWS = [
+  { loop: '15.51', binnen: '9:38', buiten: '14:39' },
+  { loop: '17.06', binnen: '9:46', buiten: '15:22' },
+  { loop: '18.28', binnen: '9:58', buiten: '14:06' },
+];
+function getStoredWashRows(wasbussen: string) {
+  try {
+    const parsed = JSON.parse(wasbussen || '{}');
+    if (Array.isArray(parsed.times)) return DEFAULT_WASH_ROWS.map((fallback, index) => ({
+      loop: typeof parsed.times[index]?.loop === 'string' ? parsed.times[index].loop : fallback.loop,
+      binnen: typeof parsed.times[index]?.binnen === 'string' ? parsed.times[index].binnen : fallback.binnen,
+      buiten: typeof parsed.times[index]?.buiten === 'string' ? parsed.times[index].buiten : fallback.buiten,
+    }));
+  } catch { /* Oude opslag bevat alleen busnummers. */ }
+  return DEFAULT_WASH_ROWS.map(row => ({ ...row }));
+}
+
 async function createKoerdienstPdf(date: string, creatorName: string): Promise<Buffer> {
   const record = (db.koerDienstRecords || []).find(item => item.date === date) || {
     date, wasbussen: '', extra: [], updatedAt: null, updatedBy: null,
@@ -954,11 +971,7 @@ async function createKoerdienstPdf(date: string, creatorName: string): Promise<B
 
   leftY += 1;
   leftY = section(leftX, leftY, colWidth, 'WASBUSSEN');
-  const washRows = [
-    { loop: '15.51', binnen: '9:38', buiten: '14:39' },
-    { loop: '17.06', binnen: '9:46', buiten: '15:22' },
-    { loop: '18.28', binnen: '9:58', buiten: '14:06' },
-  ];
+  const washRows = getStoredWashRows(record.wasbussen);
   pdf.setFillColor(235, 239, 244);
   pdf.roundedRect(leftX, leftY - 2.5, colWidth, 5, 0.8, 0.8, 'F');
   pdf.setFont('helvetica', 'bold');
@@ -1052,11 +1065,7 @@ async function handleTelegramConversation(chatId: number, text: string, userName
       delete conversations[String(chatId)];
       db.telegramWasbusConversations = conversations;
       saveDatabase(db);
-      const loops = [
-        { loop: '15.51', binnen: '9:38', buiten: '14:39' },
-        { loop: '17.06', binnen: '9:46', buiten: '15:22' },
-        { loop: '18.28', binnen: '9:58', buiten: '14:06' },
-      ];
+      const loops = getStoredWashRows(record?.wasbussen || '');
       const lines = loops.map((item, index) =>
         '🧺 <b>Loop ' + item.loop + '</b>\n🚌 Bus: <b>' + escapeTelegramHtml(buses[index] || 'Niet ingevuld') +
         '</b>\n🕘 Binnen: ' + item.binnen + '\n🕒 Buiten: ' + item.buiten
