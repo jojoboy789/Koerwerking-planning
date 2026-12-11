@@ -94,7 +94,7 @@ function extractTransportTasks(html: string): TransportTask[] {
     const keuring = /keuring|keuringsrit|keuren/.test(lower);
     const extra = !glazing && !keuring;
 
-    if (!tasks.some((task) => task.bus === bus)) {
+    if (!tasks.some((task) => task.bus === bus && task.description.toLowerCase() === cleanDescription.toLowerCase())) {
       tasks.push({ bus, description: cleanDescription, glazing, keuring, extra });
     }
   };
@@ -107,7 +107,11 @@ function extractTransportTasks(html: string): TransportTask[] {
 
   for (const clause of clauses) {
     const busMatches = Array.from(clause.matchAll(/\b\d{4}\b/g));
-    if (!busMatches.length) continue;
+    // Ook opdrachten zonder busnummer zijn geldige EXTRA-opdrachten.
+    if (!busMatches.length) {
+      addTask('', clause);
+      continue;
+    }
 
     const firstBus = busMatches[0];
     const firstBusIndex = firstBus.index ?? 0;
@@ -434,7 +438,7 @@ export const KoerdienstView: React.FC = () => {
       {items.map((task) => (
         <div key={task.bus} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-3">
           <div className="flex items-center gap-3">
-            <span className="rounded-lg bg-[#17202b] px-3 py-1.5 font-black tracking-wide text-white">{task.bus}</span>
+            {task.bus && <span className="rounded-lg bg-[#17202b] px-3 py-1.5 font-black tracking-wide text-white">{task.bus}</span>}
             <span className="text-sm text-slate-700">{task.description || 'Geen bijkomende omschrijving'}</span>
           </div>
           <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">OC Planning</span>
@@ -543,7 +547,7 @@ export const KoerdienstView: React.FC = () => {
           </Card>
 
           <Card title="EXTRA" subtitle="Automatische testritten uit Transport door Koer en manuele aanvullingen" icon={Plus} accent="bg-violet-100">
-            {automaticExtraTasks.length > 0 && <div className="mb-4 space-y-2">{automaticExtraTasks.map((task) => <div key={`auto-${task.bus}`} className="flex flex-wrap items-center gap-3 rounded-xl bg-violet-50 px-3 py-3"><span className="rounded-lg bg-[#17202b] px-3 py-1.5 font-black text-white">{task.bus}</span><span className="text-sm text-slate-700">{task.description || 'Extra transportopdracht'}</span><span className="ml-auto text-[10px] font-bold uppercase tracking-wider text-violet-700">OC Planning</span></div>)}</div>}
+            {automaticExtraTasks.length > 0 && <div className="mb-4 space-y-2">{automaticExtraTasks.map((task) => <div key={`auto-${task.bus}-${task.description}`} className="flex flex-wrap items-center gap-3 rounded-xl bg-violet-50 px-3 py-3">{task.bus && <span className="rounded-lg bg-[#17202b] px-3 py-1.5 font-black text-white">{task.bus}</span>}<span className="text-sm text-slate-700">{task.description || 'Extra transportopdracht'}</span><span className="ml-auto text-[10px] font-bold uppercase tracking-wider text-violet-700">OC Planning</span></div>)}</div>}
             <div className="flex flex-col gap-2 sm:flex-row">
               <input value={newExtra} onChange={(event) => setNewExtra(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addExtra(); } }} maxLength={500} placeholder="Omschrijving van extra opdracht..." className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-[#17202b] focus:bg-white focus:ring-2 focus:ring-[#ffdc00]/60" />
               <button type="button" onClick={addExtra} disabled={!newExtra.trim()} className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#17202b] px-4 py-3 text-sm font-bold text-white disabled:opacity-40"><Plus className="h-4 w-4" /> Toevoegen</button>
