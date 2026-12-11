@@ -486,7 +486,7 @@ export const LoginPage: React.FC = () => {
         <p className="text-xs text-slate-400">
           Gemaakt door{' '}
           <a
-            href="https://capturedcode.com"
+            href="https://studio-os.capturedcode.com"
             target="_blank"
             rel="noopener noreferrer"
             className="font-semibold text-white underline decoration-[#ffdc00] decoration-2 underline-offset-4 transition-colors hover:text-[#ffdc00]"
